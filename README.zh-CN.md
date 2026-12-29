@@ -2,7 +2,7 @@
 
 **Windows 本地 AI 编程用量与成本分析。** 从本机日志汇总多种工具的 Token，区分实付与估算，查看哪些日期、项目和会话推高了费用。
 
-[下载 Windows x64 安装包和便携版](https://github.com/pyyxzi/tokenlens/releases/latest) · [1.5.0 变更与升级说明](docs/1.5.0.md) · [数据来源与计量范围](backend/tokenlens/SOURCES.md)
+[下载 Windows x64 安装包和便携版](https://github.com/pyyxzi/tokenlens/releases/latest) · [1.5.1 变更与升级说明](docs/1.5.1.md) · [数据来源与计量范围](backend/tokenlens/SOURCES.md)
 
 [![CI](https://github.com/pyyxzi/tokenlens/actions/workflows/ci.yml/badge.svg)](https://github.com/pyyxzi/tokenlens/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -17,7 +17,7 @@
 
 *截图均来自模拟数据，演示了部分采集时的提醒。未配置模型也能使用本地摘要和明细。*
 
-**1.5.0 快速上手**　默认使用微软雅黑与 Consolas，保留原版 K 图标、主题和 1120 × 740 窗口。打开「成本管理」可以按项目归集多条路径、分析异常增长、核对账单差异，并按需开启每日历史汇总。按 `Ctrl + K` 搜索页面、设置或流水。点击费用卡核对金额，点选趋势图或热力图查看当天流水。
+**1.5.1** 修复了桌面端响应确认乱序导致 AI 提问、周报和月报中断的问题。默认使用微软雅黑与 Consolas，保留原版 K 图标、主题和 1120 × 740 窗口。打开「成本管理」可以按项目归集多条路径、分析异常增长、核对账单差异，并按需开启每日历史汇总。按 `Ctrl + K` 搜索页面、设置或流水。点击费用卡核对金额，点选趋势图或热力图查看当天流水。
 
 [成本异常](docs/screenshots/anomalies.png) · [项目归属](docs/screenshots/assignment.png) · [账单差异](docs/screenshots/bill.png) · [历史保留](docs/screenshots/history.png)
 

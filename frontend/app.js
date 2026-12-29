@@ -3127,7 +3127,7 @@
     set('#aboutScopeLabel', '数据范围', 'Data scope');
     set('#aboutProjectLabel', '项目主页', 'Project home');
     set('#aboutScopeValue', '本机日志与导入数据', 'Local logs and imported data');
-    $('#aboutVersionValue').textContent = 'v'+(S.boot?.version || '1.5.0');
+    $('#aboutVersionValue').textContent = 'v'+(S.boot?.version || '1.5.1');
     set('#aboutVersionLabel', '版本', 'Version');
     set('#aboutAuthorLabel', '作者', 'Author');
     set('#aboutCopy', 'TokenLens 汇总本机和导入的 AI 用量，支持费用核对、分页明细、用量分析与周期报告。'

@@ -59,8 +59,8 @@ jobs:
             node --check "$script"
           done
 
-      - name: Test usage metrics, assistant review and dashboard interactions
-        run: node --test tools/test_usage_metrics.cjs tools/test_assistant_ui.cjs tools/test_workbench.cjs
+      - name: Test usage metrics, assistant, native streams and dashboard interactions
+        run: node --test tools/test_usage_metrics.cjs tools/test_assistant_ui.cjs tools/test_native_stream.cjs tools/test_workbench.cjs
 
   rust:
     name: Rust host check
@@ -87,3 +87,11 @@ jobs:
       - name: Cargo check the Tauri host
         working-directory: src-tauri
         run: cargo check --locked
+
+      - name: Test response flow control
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          rustc --edition 2021 --test src/stream_window.rs -o "$env:RUNNER_TEMP\stream-window-tests.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\stream-window-tests.exe"

@@ -1,4 +1,5 @@
-use std::{collections::{HashMap, HashSet, VecDeque}, io::{BufRead, BufReader, Read, Write}, path::PathBuf,
+use crate::stream_window::{StreamWindow, CAPACITY};
+use std::{collections::{HashMap, HashSet}, io::{BufRead, BufReader, Read, Write}, path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}, time::{Duration, Instant}};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::StreamExt;
@@ -81,7 +82,11 @@ impl ProcessJob {
 impl Drop for ProcessJob {
     fn drop(&mut self) { unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0 as _); } }
 }
-struct Control { cancel: CancellationToken, window: Arc<Semaphore>, pending: Mutex<VecDeque<u64>> }
+struct Control {
+    cancel: CancellationToken,
+    window: Arc<Semaphore>,
+    progress: Mutex<StreamWindow>,
+}
 #[derive(Serialize)]
 #[serde(tag="kind", rename_all="lowercase")]
 pub enum StreamMessage { Chunk {data:String,seq:u64}, End, Error {message:String} }
@@ -332,7 +337,11 @@ pub async fn service_request(app:tauri::AppHandle,window:tauri::WebviewWindow,st
     // streams. Queue that burst with a bound instead of failing immediately.
     let slot=tokio::time::timeout(Duration::from_secs(15),state.slots.clone().acquire_owned()).await
         .map_err(|_|"本地请求较多，请稍后重试")?.map_err(|_|"程序正在退出")?;
-    let control=Arc::new(Control{cancel:CancellationToken::new(),window:Arc::new(Semaphore::new(8)),pending:Mutex::new(VecDeque::new())});
+    let control = Arc::new(Control {
+        cancel: CancellationToken::new(),
+        window: Arc::new(Semaphore::new(CAPACITY)),
+        progress: Mutex::new(StreamWindow::default()),
+    });
     {
         let mut active=state.active.lock().map_err(|_|"local transport unavailable")?;
         if active.contains_key(&id){return Err("duplicate request id".into());}active.insert(id.clone(),control.clone());
@@ -355,7 +364,7 @@ pub async fn service_request(app:tauri::AppHandle,window:tauri::WebviewWindow,st
     let info=ResponseInfo{status:response.status().as_u16(),headers};
     let handle=app.clone();
     tauri::async_runtime::spawn(async move{
-        let _slot=slot;let mut stream=response.bytes_stream();let mut total=0;let mut seq=0;
+        let _slot=slot;let mut stream=response.bytes_stream();let mut total=0;
         let deadline=tokio::time::Instant::now()+Duration::from_secs(1800);
         let result:Result<(),String>=async{
             loop{
@@ -367,7 +376,8 @@ pub async fn service_request(app:tauri::AppHandle,window:tauri::WebviewWindow,st
                     let permit=tokio::select!{_=control.cancel.cancelled()=>return Err("request cancelled".into()),
                         result=tokio::time::timeout(Duration::from_secs(30),control.window.clone().acquire_owned())=>
                             result.map_err(|_|"response consumer timed out")?.map_err(|_|"response closed")?};
-                    permit.forget();seq+=1;control.pending.lock().map_err(|_|"本地连接状态不可用")?.push_back(seq);
+                    let seq = control.progress.lock().map_err(|_| "本地连接状态不可用")?.reserve();
+                    permit.forget();
                     on_chunk.send(StreamMessage::Chunk{data:STANDARD.encode(part),seq}).map_err(|_|"response consumer closed")?;
                 }
             }Ok(())
@@ -390,13 +400,23 @@ pub fn service_cancel(window:tauri::WebviewWindow,state:tauri::State<'_,Service>
     Ok(())
 }
 #[tauri::command]
-pub fn service_ack(window:tauri::WebviewWindow,state:tauri::State<'_,Service>,id:String,seq:u64)->Result<(),String>{
-    permit(&window)?;request_id(&id)?;
-    if let Some(control)=state.active.lock().map_err(|_|"local transport unavailable")?.get(&id){
-        let mut pending=control.pending.lock().map_err(|_|"local transport unavailable")?;
-        if pending.front()==Some(&seq){pending.pop_front();control.window.add_permits(1);}
-        else{return Err("invalid response acknowledgement".into());}
-    }Ok(())
+pub fn service_ack(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Service>,
+    id: String,
+    seq: u64,
+) -> Result<(), String> {
+    permit(&window)?;
+    request_id(&id)?;
+    let control = state.active.lock().map_err(|_| "local transport unavailable")?.get(&id).cloned();
+    // The producer may already have sent End or been cancelled.
+    if let Some(control) = control {
+        let count = control.progress.lock().map_err(|_| "local transport unavailable")?.confirm(seq)?;
+        if count > 0 {
+            control.window.add_permits(count);
+        }
+    }
+    Ok(())
 }
 
 async fn destination(app:&tauri::AppHandle,state:&Service,name:&str)->Result<Option<PathBuf>,String>{

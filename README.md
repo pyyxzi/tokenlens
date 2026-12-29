@@ -2,7 +2,7 @@
 
 **A local AI coding ledger for Windows.** See usage across tools, distinguish paid amounts from estimates, and trace costs to individual days, projects and sessions.
 
-[Windows x64 installer and portable ZIP](https://github.com/pyyxzi/tokenlens/releases/latest) · [1.5.0 release notes](docs/1.5.0.md) · [Source coverage](backend/tokenlens/SOURCES.md)
+[Windows x64 installer and portable ZIP](https://github.com/pyyxzi/tokenlens/releases/latest) · [1.5.1 release notes](docs/1.5.1.md) · [Source coverage](backend/tokenlens/SOURCES.md)
 
 [![CI](https://github.com/pyyxzi/tokenlens/actions/workflows/ci.yml/badge.svg)](https://github.com/pyyxzi/tokenlens/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -17,7 +17,7 @@
 
 *Screenshots use synthetic data, including a partial source. Local review and drill-downs work without a model.*
 
-**1.5.0** uses Microsoft YaHei UI for Chinese text and keeps Consolas for Latin characters and numbers. The compact 1120 × 740 window retains the original icon, themes and cost management tools. Press `Ctrl + K` to find a page, setting or record. Select the cost tile to check how charges were calculated. Click a date in the trend chart or heatmap to open that day's records.
+**1.5.1** fixes interrupted AI answers and weekly or monthly reports when desktop stream acknowledgements arrive out of order. The interface uses Microsoft YaHei UI for Chinese text and keeps Consolas for Latin characters and numbers. The compact 1120 × 740 window retains the original icon, themes and cost management tools. Press `Ctrl + K` to find a page, setting or record. Select the cost tile to check how charges were calculated. Click a date in the trend chart or heatmap to open that day's records.
 
 [Cost changes](docs/screenshots/en/anomalies.png) · [Project assignment](docs/screenshots/en/assignment.png) · [Bill evidence](docs/screenshots/en/bill.png) · [History](docs/screenshots/en/history.png)
 

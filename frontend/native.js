@@ -44,6 +44,13 @@
     const id = crypto.randomUUID();
     let controller, finished = false, buffered = 0, endPending = false;
     const queue = [];
+    // Channel data is ordered, but independent invoke() calls are not. Each
+    // request has one acknowledgement in flight, covering the contiguous bytes
+    // accepted by the ReadableStream, never chunks still waiting in queue.
+    const endpoint = path.split('?', 1)[0];
+    const synthetic = endpoint.startsWith('/api/desktop/') ||
+      endpoint === '/api/pick-folder' || endpoint === '/api/shutdown';
+    let expected = synthetic ? 0 : 1, accepted = 0, confirmed = 0, confirming = false;
     const channel = new Channel();
     const release = () => signal?.removeEventListener('abort', abort);
     function fail(error) {
@@ -52,16 +59,40 @@
       controller.error(error);
       invoke('service_cancel', {id}).catch(() => {});
     }
+    async function confirmProgress() {
+      if (confirming || endPending || finished || accepted === confirmed) return;
+      confirming = true;
+      try {
+        while (!finished && !endPending && accepted > confirmed) {
+          const seq = accepted;
+          try {
+            await invoke('service_ack', {id, seq});
+          } catch {
+            // Only retry this idempotent acknowledgement. Never replay the AI
+            // POST, which might have already completed or incurred a charge.
+            if (finished || endPending) return;
+            await invoke('service_ack', {id, seq});
+          }
+          confirmed = seq;
+        }
+      } catch {
+        if (!finished && !endPending) {
+          const en = document.documentElement.lang === 'en-US';
+          fail(new Error(en ? 'Local data transfer interrupted. Check saved results before retrying.'
+            : '本地传输中断，请先检查已保存的结果，再决定是否重试。'));
+        }
+      } finally {
+        confirming = false;
+      }
+    }
     function drain() {
       if (finished) return;
       while (queue.length && controller.desiredSize > 0) {
         const chunk = queue.shift(); buffered -= chunk.data.byteLength;
         controller.enqueue(chunk.data);
-        // Consume acknowledgements bound Rust's queued IPC data too.
-        invoke('service_ack', {id, seq:chunk.seq}).catch(() => {
-          fail(new Error('本地响应确认失败，请重新加载当前页面'));
-        });
+        accepted = chunk.seq;
       }
+      if (!synthetic) confirmProgress();
       if (endPending && !queue.length) {
         finished = true; release(); controller.close();
       }
@@ -80,6 +111,13 @@
       if (finished) return;
       try {
         if (message.kind === 'chunk') {
+          // A cumulative acknowledgement is valid only for an unbroken prefix.
+          // Synthetic desktop responses use a single untracked chunk (seq 0).
+          if (endPending || message.seq !== expected || (synthetic && expected !== 0)) {
+            throw new Error(document.documentElement.lang === 'en-US'
+              ? 'Local response arrived out of order.' : '本地响应分段顺序异常，已停止接收。');
+          }
+          expected++;
           const data = bytes(message.data);
           buffered += data.byteLength;
           if (buffered > MAX_BUFFERED_BYTES) throw new Error('本地响应过大，请缩小查询范围');
@@ -98,8 +136,7 @@
         body:options.body ?? null, onChunk:channel
       });
       if (signal?.aborted) { invoke('service_cancel', {id}).catch(() => {}); throw cancelled(); }
-      if (!path.startsWith('/api/desktop/') && path !== '/api/pick-folder' && path !== '/api/shutdown'
-          && serviceState.state !== 'ready') {
+      if (!synthetic && serviceState.state !== 'ready') {
         setServiceState({state:'ready', message:'本地服务已连接'});
       }
       return new Response(body, {status:response.status, headers:response.headers});

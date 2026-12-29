@@ -12,7 +12,7 @@ import copy
 
 APP_NAME = "TokenLens"
 APP_TAGLINE = "LOCAL TOKEN ANALYTICS"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 
 HOME = os.path.expanduser("~")
 _LOG = logging.getLogger("tokenlens.config")
