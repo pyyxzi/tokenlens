@@ -1,6 +1,8 @@
 # TokenLens
 
-**Local-first AI usage & cost workbench for Windows.** TokenLens scans the logs your AI coding tools already write to disk and turns them into one unified ledger: tokens, estimated cost, models, projects and per-session detail — without uploading anything.
+**A local AI coding ledger for Windows.** See usage across tools, distinguish paid amounts from estimates, and trace costs to individual days, projects and sessions.
+
+[Windows x64 installer and portable ZIP](https://github.com/pyyxzi/tokenlens/releases/latest) · [1.5.0 release notes](docs/1.5.0.md) · [Source coverage](backend/tokenlens/SOURCES.md)
 
 [![CI](https://github.com/pyyxzi/tokenlens/actions/workflows/ci.yml/badge.svg)](https://github.com/pyyxzi/tokenlens/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -13,6 +15,12 @@
 
 ![Overview dashboard](docs/screenshots/en/overview.png)
 
+*Screenshots use synthetic data, including a partial source. Local review and drill-downs work without a model.*
+
+**1.5.0** uses Microsoft YaHei UI for Chinese text and keeps Consolas for Latin characters and numbers. The compact 1120 × 740 window retains the original icon, themes and cost management tools. Press `Ctrl + K` to find a page, setting or record. Select the cost tile to check how charges were calculated. Click a date in the trend chart or heatmap to open that day's records.
+
+[Cost changes](docs/screenshots/en/anomalies.png) · [Project assignment](docs/screenshots/en/assignment.png) · [Bill evidence](docs/screenshots/en/bill.png) · [History](docs/screenshots/en/history.png)
+
 <details>
 <summary><b>More screenshots</b></summary>
 
@@ -20,49 +28,62 @@
 | :---: | :---: |
 | ![Usage by tool](docs/screenshots/en/by-tool.png) | ![Data sources](docs/screenshots/en/sources.png) |
 
+| Cost breakdown | Dark mode |
+| :---: | :---: |
+| ![Cost breakdown](docs/screenshots/en/cost.png) | ![Dark mode](docs/screenshots/en/dark.png) |
+
+| Quick actions | Appearance |
+| :---: | :---: |
+| ![Quick actions](docs/screenshots/en/quick.png) | ![Settings](docs/screenshots/en/settings.png) |
+
 </details>
 
 ## Why TokenLens
 
-If you use several AI tools — Claude Code, Codex CLI, Gemini CLI, Cursor, Copilot, … — every one of them keeps its own usage log in its own format. Answering *"what did I actually burn this month, on which model, in which project?"* means reverse-engineering a dozen log formats by hand.
+If you use several AI tools — Claude Code, Codex CLI, Gemini CLI, Cursor, Copilot, … — available usage logs vary in format and detail. Answering *"what did I actually burn this month, on which model, in which project?"* means reverse-engineering a dozen log formats by hand.
 
-TokenLens does that once, properly:
+TokenLens brings these records together locally.
 
-- **One unified ledger.** 25+ data sources normalized into a single schema: input / output / cache-read / cache-write / reasoning tokens, per call, with stable event IDs so rescans stay idempotent.
+- **One unified ledger.** 25+ data sources normalized into a single schema: input / output / cache-read / cache-write / reasoning tokens, with detail ranging from individual calls to session aggregates.
 - **Cache efficiency at every level.** Input token cache hit rate appears in the overview, tool/model/project/session views, records and reports, with average tokens per call where applicable. Cache hit rate is cache-read tokens divided by all input tokens (uncached + cache read + cache write), computed after aggregation; no input data is shown as N/A.
 - **Cost you can reason about.** Public per-model price tables plus your own manual prices produce USD estimates; provider-reported actuals are kept when the source exposes them. Subscription-only sources are labeled honestly instead of being mislabeled as dollars.
 - **Local-first privacy.** Everything runs on your machine and lands in a local SQLite database. API keys for the optional AI assistant are protected with Windows DPAPI. No telemetry, no cloud dashboard.
 - **Built for big histories.** Incremental scanning (unchanged files are skipped by fingerprint), paginated drill-downs, background aggregation — validated against a 300k-record, ~260 MiB database.
 - **Import & export.** CSV / JSON / JSONL import with full pre-validation, snapshot backup & restore, CSV export.
-- **Optional AI analysis.** A built-in assistant can analyze usage, draft reports and optimize prompts — it only ever calls the provider *you* configure, and only when you ask.
+- **AI Assistant.** Review peak days, projects and sessions locally. Connect a model for questions, reports and price checks.
 - **Signed auto-updates.** The app quietly checks GitHub Releases and offers one-click signed updates (tray menu → *Check for updates…*).
 
 ## Supported data sources
 
-CLI agents: Claude Code, Codex CLI, Gemini CLI, GitHub Copilot CLI, OpenCode, Aider, Goose, Pi, Kimi, ZCode, WorkBuddy, DeepSeek Harness, generic API logs
-IDE & editors: Cursor, Windsurf, Trae, Qoder, Continue, Cline-family, JetBrains AI (via Cline family), Claude Desktop
-Local runtimes: Ollama, LM Studio, Cherry Studio
-Plus user imports: CSV / JSON / JSONL
+| Default detail | Examples |
+| --- | --- |
+| Event data | Claude Code, Codex CLI rollouts, Gemini CLI, DeepSeek Harness, ZCode, Kimi, Cline, Pi, Qwen Code, API logs and imports |
+| Aggregate | Hermes Agent, Kilo CLI, OpenClaw (local transcripts only), OpenCode, WorkBuddy, Copilot CLI, Aider, Codex quick mode |
+| Heuristic | Ollama, LM Studio, Cherry Studio, JetBrains AI, Zed, Kiro and others |
+| Detection or activity only | Native cloud token counts from Cursor, Trae and Windsurf are excluded from the local total |
 
-Each adapter documents the exact log format it reads, with upstream references, in [backend/tokenlens/SOURCES.md](backend/tokenlens/SOURCES.md). Sources whose logs can only give approximate totals are marked as such in the UI — TokenLens never presents a guess as an exact bill.
+See [source accounting notes](backend/tokenlens/SOURCES.md). Fields depend on the installed tool version. Collection status and data granularity are separate.
+
+![Local assistant review](docs/screenshots/en/assistant.png)
 
 ## Getting started
 
-Download the latest installer from [**Releases**](../../releases) (Windows 10/11 x64, NSIS installer), or build from source:
+Download the latest installer from [**Releases**](https://github.com/pyyxzi/tokenlens/releases/latest) (Windows 10/11 x64, NSIS installer), or build from source:
 
 **Requirements:** Windows 10/11 x64, WebView2, Node.js LTS, Rust (MSVC toolchain), Python 3.14 series (3.14.8+ recommended).
 
 ```powershell
 git clone https://github.com/pyyxzi/tokenlens.git
-cd REPO
+cd tokenlens
 .\build.ps1 -Python 'C:\path\to\python.exe' -WorkDir 'D:\tokenlens-build'
 ```
 
 `WorkDir` holds the virtual environment, dependencies and build caches and should live **outside** the repository; the installer ends up in `<WorkDir>\target\...\bundle`. Append `-Dev` for a development build, or `-UseExistingPython` if you already have an isolated environment.
 
-For day-to-day backend work you don't need the full toolchain — Python alone is enough to run the tests:
+Install the Python dependencies before running the backend tests.
 
 ```bash
+python -m pip install -r backend/requirements.txt
 python -m unittest discover -s backend/tests -v
 ```
 
@@ -91,12 +112,12 @@ python -m unittest discover -s backend/tests -v
 
 - Statistics are computed locally; the database lives in the system app-data directory.
 - The analytics service binds to `127.0.0.1` on a random port, authenticated with a per-launch secret; the frontend talks to it only through the native bridge.
-- The optional AI assistant sends requests **only** to the provider you configure, only when you trigger it. Credential handling is described in [SECURITY.md](SECURITY.md).
-- The only outbound request the app makes on its own is a version check against this repository's GitHub Releases; updates are minisign-signed and verified before install.
+- Model lookup, checks and AI tasks contact your selected provider. Analysis and reports share scoped usage summaries and relevant conversation. See [SECURITY.md](SECURITY.md).
+- Price lookup contacts public pricing pages. Reference lists are the default. Official and fallback lookup can use Bing to search for model names. Automatic update checks contact GitHub Releases and verify signed updates before installation.
 
 ## Documentation
 
-- [Data-source accounting reference](backend/tokenlens/SOURCES.md) — every supported log format, with upstream links
+- [Data-source accounting reference](backend/tokenlens/SOURCES.md) — granularity, selected log formats and upstream links
 - [Validation record](VALIDATION.md) — functional, robustness and performance test results
 - [Adding a data source](docs/adding-a-source.md) — how to write a new adapter
 

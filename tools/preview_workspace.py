@@ -37,7 +37,7 @@ PINNED_CONFIG = {
 # File import/restore, AI, scan, reveal, reset and shutdown routes are deliberately
 # absent. These operations only change synthetic rows in the disposable index.
 MANAGE_ACTIONS = frozenset({
-    "project_save", "price_save", "price_delete",
+    "project_save", "project_release", "history_clear", "reconcile_import", "price_save", "price_delete",
     "reconcile_preview", "reconcile_detail", "reconcile_delete",
 })
 PROJECTS = (

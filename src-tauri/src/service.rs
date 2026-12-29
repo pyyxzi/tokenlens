@@ -13,16 +13,15 @@ const MAX_EXPORT: usize = 1024 * 1024 * 1024;
 const MAX_BODY: usize = 44_743_340;
 const GET_PATHS: &[&str] = &["/api/ai-settings","/api/ai-thinking","/api/assistant/state","/api/assistant/snapshot",
  "/api/assistant/report","/api/ccswitch/connections","/api/bootstrap","/api/dashboard",
- "/api/summary","/api/sources","/api/rankings","/api/records","/api/session","/api/prompt","/api/tasks",
+ "/api/summary","/api/sources","/api/rankings","/api/records","/api/session","/api/tasks",
  "/api/finance","/api/manage","/api/diagnostics","/api/scan/status","/api/scan/stream","/api/export",
  "/api/export-stream","/api/ping","/api/prices/list","/api/desktop/status","/api/ledger","/api/budget"];
 const POST_PATHS: &[&str] = &["/api/desktop/show","/api/desktop/hide","/api/ai-settings/check","/api/ai-settings/save",
- "/api/ai-settings/models","/api/assistant/models","/api/assistant/prices/confirm","/api/assistant/report/delete",
+ "/api/ai-settings/manage","/api/ai-settings/models","/api/assistant/models","/api/assistant/prices/confirm","/api/assistant/report/delete",
  "/api/assistant/prices/restore","/api/assistant/stream","/api/ccswitch/models","/api/backup/export",
  "/api/backup/preview","/api/backup/restore","/api/manage","/api/finance","/api/finance/action","/api/tasks/cancel",
- "/api/scan","/api/scan/cancel","/api/config","/api/prices/set","/api/prices/remove","/api/prompt/check",
- "/api/prompt/save","/api/prompt/select","/api/prompt/delete","/api/prompt/optimize","/api/ai-test",
- "/api/ai-availability","/api/prompt/optimize-stream","/api/ai-test-stream","/api/prompt/clear","/api/reset",
+ "/api/scan","/api/scan/cancel","/api/config","/api/prices/set","/api/prices/remove",
+ "/api/reset",
  "/api/pick-folder","/api/shutdown","/api/sources/import/preview","/api/sources/import/commit",
  "/api/sources/import/discard","/api/sources/reveal"];
 

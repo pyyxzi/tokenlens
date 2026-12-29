@@ -1,7 +1,7 @@
 Data-source accounting reference
 ===============================
 
-Sources were checked on 2026-10-15. These references establish local formats;
+Initial format review took place on 2026-10-15. These references establish local formats;
 installed versions may expose fewer fields. Detected installations without
 readable usage remain excluded from totals. An empty log is not a zero bill.
 
@@ -32,10 +32,21 @@ changed for seven adapters; the first scan after upgrading rebuilds:
   the session id inside the JSON, not by filename, so naming mismatches no
   longer double-count.
 
-Known open accounting assumptions (need real-sample confirmation before
-changing direction): Cline family subtracts cache reads but not cache writes
-from tokensIn; OpenCode stores tokens_reasoning without subtracting it from
-output; ApiLog records a plain "cost" field as USD regardless of currency.
+1.2.8 accounting rules (parser version 12)
+------------------------------------------
+
+- The first scan invalidates older file fingerprints and JSONL cursors. Later
+  scans reuse unchanged inputs. Cline subtracts both cache reads and writes
+  from tokensIn. Either task metadata file can invalidate the stored result.
+- Codex checks the indexed file types when switching modes, including indexes
+  predating the mode marker and mixed indexes. Missing, malformed or empty
+  targets keep the last usable representation. No original tool logs are deleted.
+- Automatic API logs require an explicit USD field (cost_usd or costUSD) or
+  a reported USD currency. Ambiguous or non-USD charges are unpriced, carry
+  currency-unconfirmed provenance, and remain excluded from automatic repricing.
+  Raw tokens remain included. Normalize charges to USD before manual CSV import.
+- Collection status describes scan success. Detail can be exact, aggregate,
+  heuristic or detection only. The latter does not contribute native tokens.
 
 Codex CLI
 ---------
@@ -130,3 +141,54 @@ token extraction or automatic cloud request is added. Existing broad adapters
 continue to report unmeasured sources honestly. New adapters should be added only
 with a reproducible accounting schema, identity and cache normalization.
 
+
+1.4.0 format review (2026-12-29)
+--------------------------------
+
+Revisions are now adapter-specific on top of the shared fingerprint version.
+Claude Code, OpenCode and Gemini project metadata trigger targeted re-indexing.
+Folder overrides are validated per tool and take effect on the next scan.
+A failed migration leaves the previous representation intact.
+
+- [Claude Code](https://code.claude.com/docs/en/sub-agents) adds
+  projects/*/*/subagents/agent-*.jsonl and respects CLAUDE_CONFIG_DIR.
+  Repeated chunks within a file use the request and message IDs before the
+  envelope UUID. Cache creation and cache reads are separate.
+- Codex quick mode orders numbered state databases numerically, reads one
+  version and accepts either seconds or millisecond timestamp columns. It
+  still requires a threads table with id, tokens_used and a timestamp.
+- [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/services/chatRecordingService.ts)
+  tracks .project_root for nested transcripts. Pi supports PI_CODING_AGENT_DIR.
+- [Qwen Code recording](https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/services/chatRecordingService.ts)
+  and [storage](https://github.com/QwenLM/qwen-code/blob/main/packages/core/src/config/storage.ts):
+  QWEN_HOME or ~/.qwen, projects/*/chats/*.jsonl before legacy tmp siblings.
+  Only assistant usageMetadata counts. Cache is a prompt subset. If the
+  reported total already equals prompt plus candidates, thoughts are split
+  from candidates. An identical UUID replay in the same file counts once.
+- [Hermes sessions](https://github.com/NousResearch/hermes-agent/blob/main/persistence/conversation/sessions.py)
+  and [usage normalization](https://github.com/NousResearch/hermes-agent/blob/main/agent/usage_pricing.py):
+  HERMES_HOME or ~/.hermes, state.db and profiles/*/state.db. Sessions are
+  attributed to their start day and reported model. Input excludes cache,
+  output includes reasoning. Actual USD takes precedence over estimates.
+  Session-level grouping cannot reconstruct split bills for mixed-model runs.
+- [Kilo CLI storage](https://github.com/Kilo-Org/kilocode/blob/main/packages/opencode/src/storage/db.ts)
+  and [data folder](https://github.com/Kilo-Org/kilocode/blob/main/packages/core/src/global.ts):
+  XDG_DATA_HOME/kilo/kilo.db or KILO_DB. Kilo and OpenCode support partial
+  session token schemas and fall back to assistant messages if token columns
+  are absent. Kilo client costs are estimates. VS Code tasks remain in Cline.
+- [OpenClaw sessions](https://docs.openclaw.ai/concepts/session) and the
+  [2026.12.23 package](https://www.npmjs.com/package/openclaw/v/2026.12.23):
+  OPENCLAW_STATE_DIR or ~/.openclaw. Each agent uses agent/openclaw-agent.sqlite
+  transcript_events (event_json or bounded event_zstd) before sessions/*.jsonl.
+  Payloads moved to external cold storage are excluded. Agent estimates are
+  separate from provider invoices. Use the OpenClaw format explicitly when
+  importing older Pi-compatible JSONL.
+
+Retained history is off by default. A successful, complete scan can archive
+summaries for vanished files by day, tool and a one-way path fingerprint.
+No original paths, prompts or per-session details enter the archive. The
+archive stays outside live records, billing, rankings, AI and exports of
+current usage. Same-path recovery retires its summary on successful publication.
+Renamed files may retain a separate historical entry. This is not a backup of
+edits, truncations, database row deletions or logs lost before the first scan.
+Schema 6 backups include the archive. Schema 4 and 5 backups remain readable.

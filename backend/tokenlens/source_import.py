@@ -31,7 +31,7 @@ MAX_BODY_BYTES = ((MAX_IMPORT_BYTES + 2) // 3) * 4 + 4096
 MAX_ROWS = 100_000
 MAX_PENDING_BYTES = 64 * 1024 * 1024
 PREVIEW_SECONDS = 15 * 60
-FORMATS = ("auto", "csv", "api", "claude-code", "codex", "gemini-cli", "copilot-cli", "pi")
+FORMATS = ("auto", "csv", "api", "claude-code", "codex", "gemini-cli", "copilot-cli", "pi", "qwen-code", "openclaw")
 _SAFE_ID = re.compile(r"^[a-f0-9]{48}$")
 
 
@@ -109,6 +109,9 @@ class SourceImporter:
                     samples.append(json.loads(line))
                     if len(samples) >= 64:
                         break
+        if any(isinstance(s, dict) and s.get("type") == "assistant"
+               and isinstance(s.get("usageMetadata"), dict) for s in samples):
+            return "qwen-code"
         for sample in samples:
             if not isinstance(sample, dict):
                 raise ValueError("用量数据必须是 JSON 对象或对象数组")
@@ -178,10 +181,10 @@ class SourceImporter:
 
     def _api(self, text, path, filename):
         adapter = A.ApiLogAdapter(self.cfg)
-        def parse(obj, inherited_model="", inherited_ts=0):
+        def parse(obj, inherited_model="", inherited_ts=0, inherited_currency=""):
             if isinstance(obj, list):
                 for child in obj:
-                    yield from parse(child, inherited_model, inherited_ts)
+                    yield from parse(child, inherited_model, inherited_ts, inherited_currency)
                 return
             if not isinstance(obj, dict):
                 raise ValueError("JSON 用量记录必须为对象")
@@ -191,7 +194,7 @@ class SourceImporter:
             if is_usage:
                 if not model or to_epoch(stamp) <= 0:
                     raise ValueError("每条 API 用量记录必须包含有效时间和模型")
-                records = list(adapter._from_object(obj, path, model, to_epoch(stamp)))
+                records = list(adapter._from_object(obj, path, model, to_epoch(stamp), inherited_currency))
                 if not records:
                     raise ValueError("用量记录缺少有效的 token 字段")
                 for record in records:
@@ -202,7 +205,7 @@ class SourceImporter:
                 return
             for key in ("response", "data", "result", "records", "events", "responses"):
                 if isinstance(obj.get(key), (dict, list)):
-                    yield from parse(obj[key], model, stamp)
+                    yield from parse(obj[key], model, stamp, obj.get("currency") or inherited_currency)
                     return
             raise ValueError("JSON 中存在无法识别的用量记录")
         if filename.lower().endswith((".jsonl", ".ndjson")):
@@ -241,7 +244,7 @@ class SourceImporter:
                             raise ValueError("原生日志的每一行必须是 JSON 对象")
                 cls = {"claude-code": A.ClaudeCodeAdapter, "codex": A.CodexAdapter,
                        "gemini-cli": A.GeminiCliAdapter, "copilot-cli": A.CopilotCliAdapter,
-                       "pi": A.PiAdapter}[chosen]
+                       "pi": A.PiAdapter, "qwen-code": A.QwenCodeAdapter, "openclaw": A.OpenClawAdapter}[chosen]
                 yield from cls(self.cfg).parse(path)
 
     def preview(self, body):
@@ -310,7 +313,8 @@ class SourceImporter:
                             continue
                         seen_ids.add(key)
                         record.tool, record.src, record.event_id = "imported", "", key
-                        record.extra = {"original_tool": original_tool, "import_format": chosen,
+                        reported = {k: record.extra[k] for k in ("reported_cost", "reported_currency") if k in record.extra}
+                        record.extra = {**reported, "original_tool": original_tool, "import_format": chosen,
                                         "source_file": filename}
                         record.cost_source = record.cost_source or "import-source-report"
                         line = json.dumps(asdict(record), ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"

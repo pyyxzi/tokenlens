@@ -41,8 +41,8 @@ MAX_PREVIEWS = 3
 ENTRY_LIMITS = {"manifest.json": 64 * 1024, "database.sqlite": MAX_DATABASE_BYTES,
                 "settings.json": 32 * 1024, "prompt_history.json": MAX_HISTORY_BYTES}
 DATA_TABLES = ("records", "files", "sources", "kv", "schema_meta", "managed_projects",
-               "price_versions", "finance_audit", "reconciliations", "native_event_sources")
-SUPPORTED_SCHEMAS = frozenset((4, SCHEMA_VERSION))
+               "price_versions", "finance_audit", "reconciliations", "native_event_sources", "usage_archive")
+SUPPORTED_SCHEMAS = frozenset((4, 5, SCHEMA_VERSION))
 FTS_TABLES = {"records_fts", "records_fts_data", "records_fts_idx",
               "records_fts_docsize", "records_fts_config"}
 SAFE_SETTINGS = frozenset(("theme", "font", "density", "language", "range", "usd_to_cny",
@@ -281,7 +281,8 @@ class BackupService:
             if schema_version not in SUPPORTED_SCHEMAS:
                 raise BackupError("备份数据库 schema 版本不兼容")
             data_tables = tuple(table for table in DATA_TABLES
-                                if schema_version >= 5 or table != "native_event_sources")
+                                if (schema_version >= 5 or table != "native_event_sources")
+                                and (schema_version >= 6 or table != "usage_archive"))
             objects = list(source.execute("SELECT type,name,tbl_name,sql FROM sqlite_schema"))
             trusted_fts = {row[0]: " ".join((row[1] or "").lower().split()) for row in
                            stage._conn.execute("SELECT name,sql FROM sqlite_schema WHERE type='table'")
@@ -332,7 +333,7 @@ class BackupService:
                         if not rows:
                             break
                         destination.executemany(insert, rows)
-                if schema_version < 5:
+                if schema_version < SCHEMA_VERSION:
                     # Run the same trusted migration as opening an existing
                     # index. A version-4 archive has no provenance table; its
                     # canonical native rows provide the initial source claims.
@@ -349,7 +350,7 @@ class BackupService:
                 raise BackupError("恢复暂存数据库完整性检查失败")
             self._validate_data(stage._conn)
             summary = {table: stage.query_one('SELECT COUNT(*) n FROM "%s"' % table)["n"]
-                       for table in ("records", "managed_projects", "price_versions", "reconciliations", "finance_audit")}
+                       for table in ("records", "managed_projects", "price_versions", "reconciliations", "finance_audit", "usage_archive")}
             summary.update(stage.query_one("SELECT MIN(day) first_day,MAX(day) last_day,COALESCE(SUM(cost),0) cost_usd FROM records"))
             summary["internal_usage_records"] = stage.query_one("SELECT COUNT(*) n FROM records WHERE tool='tokenlens-ai'")["n"]
             fts = stage.fts
@@ -453,6 +454,19 @@ class BackupService:
                     raise ValueError("unverified rule source")
             except (ValueError, TypeError):
                 raise BackupError("备份条件价格规则无效")
+        for values in connection.execute("SELECT * FROM usage_archive"):
+            tool, key, date, tokens, requests, count, actual, estimated, unknown, stamp = values
+            try:
+                day(date)
+                if (not isinstance(tool, str) or not 0 < len(tool) <= 128
+                        or not isinstance(key, str) or len(key) != 64
+                        or any(ch not in "0123456789abcdef" for ch in key)
+                        or any(type(v) is not int or not 0 <= v <= 2**53-1 for v in (tokens, requests, count, unknown, stamp))
+                        or not count or unknown > count or any(not isinstance(v, (float, int))
+                        or not math.isfinite(v) or v < 0 for v in (actual, estimated))):
+                    raise ValueError
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise BackupError("备份历史汇总无效") from exc
         owned = set()
         for paths, tags, budget in connection.execute("SELECT paths,tags,budget FROM managed_projects"):
             try:

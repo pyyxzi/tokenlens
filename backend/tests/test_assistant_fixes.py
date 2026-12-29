@@ -4,6 +4,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+from contextlib import ExitStack, closing
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -21,8 +23,7 @@ def _tmp():
 
 class PromptLabFingerprintTests(unittest.TestCase):
     def test_save_accepts_check_registered_with_resolved_protocol(self):
-        with _tmp() as work:
-            os.environ["TOKENLENS_HOME"] = work
+        with _tmp() as work, patch.dict(os.environ, TOKENLENS_HOME=work):
             from tokenlens.promptlab import PromptLab
             lab = PromptLab(Config(os.path.join(work, "config.json")))
             model, url, key = "gpt-4o", "https://api.openai.com/v1", "sk-test-1234"
@@ -41,8 +42,7 @@ class PromptLabFingerprintTests(unittest.TestCase):
         self.assertGreater(_probe_token_cap("gpt-5"), _probe_token_cap("gpt-4o"))
 
     def test_optimize_cache_eviction_never_raises(self):
-        with _tmp() as work:
-            os.environ["TOKENLENS_HOME"] = work
+        with _tmp() as work, patch.dict(os.environ, TOKENLENS_HOME=work):
             from tokenlens.promptlab import PromptLab
             lab = PromptLab(Config(os.path.join(work, "config.json")))
             for i in range(40):
@@ -75,10 +75,9 @@ class PriceEvidenceTests(unittest.TestCase):
 
 class EffectiveToTests(unittest.TestCase):
     def test_expired_price_version_is_not_active(self):
-        with _tmp() as work:
-            os.environ["TOKENLENS_HOME"] = work
+        with _tmp() as work, patch.dict(os.environ, TOKENLENS_HOME=work), ExitStack() as resources:
             cfg = Config(os.path.join(work, "config.json"))
-            store = Store(os.path.join(work, "index.db"))
+            store = resources.enter_context(closing(Store(os.path.join(work, "index.db"))))
             fin = Finance(store, cfg)
             today = dt.date.today()
             yesterday = (today - dt.timedelta(days=1)).isoformat()
@@ -92,10 +91,9 @@ class EffectiveToTests(unittest.TestCase):
             self.assertIn("active-model", fin.effective_prices())
 
     def test_end_before_start_is_rejected(self):
-        with _tmp() as work:
-            os.environ["TOKENLENS_HOME"] = work
+        with _tmp() as work, patch.dict(os.environ, TOKENLENS_HOME=work), ExitStack() as resources:
             cfg = Config(os.path.join(work, "config.json"))
-            store = Store(os.path.join(work, "index.db"))
+            store = resources.enter_context(closing(Store(os.path.join(work, "index.db"))))
             fin = Finance(store, cfg)
             with self.assertRaises(ValueError):
                 fin.save_price({"model": "m", "effective_from": "2026-05-01",

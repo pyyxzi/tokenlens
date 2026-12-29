@@ -105,17 +105,20 @@ class ServiceSmokeTests(unittest.TestCase):
     def test_missing_secret_rejected(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.request("/api/ping")
+        ctx.exception.close()
         self.assertEqual(ctx.exception.code, 403)
 
     def test_wrong_secret_rejected(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.request("/api/ping", token=secrets.token_hex(32))
+        ctx.exception.close()
         self.assertEqual(ctx.exception.code, 403)
 
     def test_cross_origin_rejected(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.request("/api/ping", token=self.token,
                          extra_headers={"Origin": "https://example.com"})
+        ctx.exception.close()
         self.assertEqual(ctx.exception.code, 403)
 
 

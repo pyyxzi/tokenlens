@@ -39,14 +39,14 @@ def _dependencies(adapter, path):
     return hashlib.sha256(json.dumps(entries, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-def _snapshot_fingerprint(path, stat, dependencies):
+def _snapshot_fingerprint(path, stat, dependencies, adapter=None):
     """Match Adapter's metadata fingerprint for the captured JSONL boundary.
 
     A growing file must keep the captured size in both its file metadata and
     cursor. Using its later, larger fingerprint would incorrectly mark bytes
     which were never parsed as fresh on the next scan.
     """
-    parts = [("parser_version", A.PARSER_VERSION)]
+    parts = [("parser_version", A.parser_version(adapter))]
     for dependency in [path] + sorted(set(dependencies)):
         try:
             current = stat if dependency == path else os.stat(dependency)
@@ -85,7 +85,7 @@ class JsonlPlan:
         self.stat = os.stat(path)
         self.dependency = _dependencies(adapter, path)
         deps = adapter.cache_dependencies(path) if hasattr(adapter, "cache_dependencies") else ()
-        self.fingerprint = _snapshot_fingerprint(path, self.stat, deps)
+        self.fingerprint = _snapshot_fingerprint(path, self.stat, deps, adapter)
         self.digest = hashlib.sha256()
         self.snapshot_digest = None
         self.snapshot_bytes = 0
@@ -96,7 +96,7 @@ class JsonlPlan:
         if force:
             self.fallback = "forced"
         elif isinstance(prior, dict):
-            valid = (prior.get("version") == CURSOR_VERSION and prior.get("parser_version") == A.PARSER_VERSION
+            valid = (prior.get("version") == CURSOR_VERSION and prior.get("parser_version") == A.parser_version(adapter)
                      and prior.get("tool") == adapter.id and prior.get("identity") == _identity(self.stat)
                      and prior.get("dependencies") == self.dependency
                      and not prior.get("final_without_newline")
@@ -250,7 +250,7 @@ class JsonlPlan:
             raise ValueError("nonempty source yielded no usage; previous snapshot retained")
         self._check_cancel()
         self._verify_snapshot()
-        self.cursor.update(version=CURSOR_VERSION, parser_version=A.PARSER_VERSION,
+        self.cursor.update(version=CURSOR_VERSION, parser_version=A.parser_version(self.adapter),
                            tool=self.adapter.id, identity=_identity(self.stat),
                            dependencies=self.dependency, size=self.stat.st_size,
                            offset=self.offset, sha256=self.digest.hexdigest(), parser=self.parser,

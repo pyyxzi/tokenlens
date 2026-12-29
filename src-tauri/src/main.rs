@@ -68,6 +68,15 @@ fn fmt_tokens(mut n: f64) -> String {
     String::new()
 }
 
+fn display_amount(row: &serde_json::Value, usd: f64) -> String {
+    if row["display_currency"].as_str() == Some("CNY") {
+        let rate = row["usd_to_cny"].as_f64().unwrap_or(7.2);
+        format!("¥{:.2}", usd * rate)
+    } else {
+        format!("${usd:.2}")
+    }
+}
+
 // Tray companion: today's totals in the hover tooltip and one native
 // notification per budget period once the warn threshold is crossed.
 // Works with the window hidden; failures are skipped until the next tick.
@@ -85,9 +94,20 @@ async fn tray_monitor(app: tauri::AppHandle) {
                         .and_then(|v| v.get("summary").cloned()) {
                     let total = summary.get("total").and_then(|x| x.as_f64()).unwrap_or(0.0);
                     let cost = summary.get("cost").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    let records = summary["records"].as_u64().unwrap_or(0);
+                    let unknown = summary["unknown_records"].as_u64().unwrap_or(0);
+                    let amount = if records == 0 {
+                        "暂无记录".to_owned()
+                    } else if unknown == records {
+                        "费用待确认".to_owned()
+                    } else {
+                        let label = if summary["estimated_records"].as_u64().unwrap_or(0) > 0
+                            && summary["actual_records"].as_u64().unwrap_or(0) == 0 { "估算" } else { "已计价" };
+                        format!("{} {}", label, display_amount(&summary, cost))
+                    };
                     if let Some(tray) = app.tray_by_id("main-tray") {
                         let _ = tray.set_tooltip(Some(format!(
-                            "TokenLens · 今日 {} tokens · ${:.2}", fmt_tokens(total), cost)));
+                            "TokenLens · 今日 {} tokens · {}", fmt_tokens(total), amount)));
                     }
                 }
             }
@@ -109,7 +129,7 @@ async fn tray_monitor(app: tauri::AppHandle) {
                         let level: u8 = if over { 2 } else { 1 };
                         if notified.as_ref() != Some(&(start.clone(), level)) {
                             let amount = if metric == "cost" {
-                                format!("${:.2} / ${:.2}", used, limit)
+                                format!("{} / {}", display_amount(&b, used), display_amount(&b, limit))
                             } else {
                                 format!("{} / {} tokens", fmt_tokens(used), fmt_tokens(limit))
                             };
@@ -209,8 +229,15 @@ fn main() {
             std::fs::create_dir_all(&home)?;
             let state = Service::start(home.clone()).map_err(std::io::Error::other)?;
             app.manage(state);
+            // Work in logical pixels so display scaling and the taskbar do not
+            // push the initial title bar or bottom controls outside the desktop.
+            let (width, height) = app.primary_monitor().ok().flatten().map(|monitor| {
+                let area = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
+                ((area.width - 48.0).clamp(780.0, 1120.0),
+                 (area.height - 72.0).clamp(600.0, 740.0))
+            }).unwrap_or((1120.0, 740.0));
             let window = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
-                .title("TokenLens").inner_size(1360.0, 900.0).min_inner_size(780.0, 600.0)
+                .title("TokenLens").inner_size(width, height).center().min_inner_size(780.0, 600.0)
                 .data_directory(home.join("webview"))
                 .on_navigation(|url| url.port().is_none() && matches!((url.scheme(), url.host_str()), ("tauri",Some("localhost")) | ("http",Some("tauri.localhost"))))
                 .on_new_window(|_, _| NewWindowResponse::Deny)

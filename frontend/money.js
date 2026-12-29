@@ -21,6 +21,7 @@
     return ({actual:english?'Actual':'实付', estimated:english?'Estimated':'估算', free:english?'Free':'免费', unknown:english?'Unpriced':'未定价'})[kind] || '';
   }
   function coverage(value = {}, english = language === 'en-US') {
+    if(value.records===0) return english?'No records':'暂无记录';
     const count = Number(value.unknown_records || 0);
     return count ? (english ? `${count.toLocaleString('en-US')} unpriced records excluded` : `未覆盖 ${count.toLocaleString('zh-CN')} 条未定价记录`) : (english ? 'All records priced' : '全部记录已计价');
   }

@@ -70,6 +70,8 @@ class AISettings:
         with self.lock:
             selected=self._read().get(target)
         if isinstance(selected,dict):
+            if not selected:
+                return {}  # Deliberately disconnected. Do not pick another provider.
             # Older assignments predate the reasoning control; keep the stored
             # shape stable and surface the default so callers need no fallback.
             return {**selected,'thinking':self._level(selected.get('thinking'))}
@@ -92,6 +94,7 @@ class AISettings:
 
     def _resolve(self, selection, missing_model=False):
         identifier=selection.get('connection_id','');model=selection.get('model','');protocol=selection.get('protocol','')
+        if not identifier:raise ValueError('尚未设置模型，请先选择连接。')
         if protocol not in PROTOCOLS:raise ValueError('请选择有效的请求协议。')
         if identifier.startswith('ccs_'):
             return ccswitch.resolve(identifier,model,protocol=protocol,allow_missing_model=missing_model)
@@ -230,7 +233,35 @@ class AISettings:
             elif selection['connection_id']=='custom':selection['connection_id']=self._custom(body,save=True)
             self._resolve(selection)
             assignments=self._read();assignments[target]=selection;self._write(assignments)
-        return {**self.public(),'selection':self.public()['assignments'][target]}
+        public = self.public()
+        return {**public, 'selection': public['assignments'][target]}
+
+    def manage(self, body):
+        """Keep saved profiles separate from the assistant's active selection."""
+        action = body.get("action")
+        identifier = self._text(body, "connection_id", 200)
+        with self.lock:
+            selection = self.selection("assistant")
+            assignments = self._read()
+            if action == "disconnect":
+                if not identifier or identifier != selection.get("connection_id"):
+                    raise ValueError("当前连接已改变，请刷新后再试。")
+                assignments["assistant"] = {}
+            elif action == "delete" and identifier.startswith("profile:"):
+                profile_id = identifier[len("profile:"):]
+                if not profile_id or profile_id not in self.app.prompt.profiles:
+                    raise ValueError("找不到该本地连接。")
+                for feature in TARGETS:
+                    if self.selection(feature).get("connection_id") == identifier:
+                        assignments[feature] = {}
+                result = self.app.prompt.delete_profile(profile_id)
+                if not result.get("ok"):
+                    raise ValueError("未能删除本地连接。")
+            else:
+                raise ValueError("只能删除保存在 TokenLens 的连接。")
+            self._checks.clear()
+            self._write(assignments)
+        return self.public()
 
     def models(self, body):
         selection={key:self._text(body,key,200 if key=='connection_id' else 256) for key in ('connection_id','model','protocol')}

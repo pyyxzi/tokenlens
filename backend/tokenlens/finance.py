@@ -52,7 +52,7 @@ def project_cost_basis(store, cfg, basis, where, args):
     def priced(day, model, ts, kind, source, saved, input, output, reasoning, read, write):
         if kind in ('actual', 'free'):
             return saved or 0, kind, None, None
-        if source == 'usage-unavailable':
+        if source in ('usage-unavailable', 'currency-unconfirmed'):
             return saved or 0, 'unknown', None, None
         at = today if basis == 'repriced_cost' else day
         match = next((row for row in versions.get((model or '').strip().lower(), [])
@@ -247,7 +247,7 @@ class Finance:
             rate_sql.append(expression)
         missing = ["(" + column + "=0 OR " + expression + " IS NOT NULL)" for column, expression in zip(columns, rate_sql)]
         where = "lower(trim(model))=? AND cost_kind='unknown'"
-        eligible = where + " AND COALESCE(cost_source,'')<>'usage-unavailable'" + (" AND " + " AND ".join(missing) if missing else "")
+        eligible = where + " AND COALESCE(cost_source,'') NOT IN ('usage-unavailable','currency-unconfirmed')" + (" AND " + " AND ".join(missing) if missing else "")
         expression = "+".join(column + "*COALESCE(" + rate + ",0)" for column, rate in zip(columns, rate_sql))
         with self.store.locked() as conn, self.store._transaction():
             self.store._usage_totals = None
@@ -343,7 +343,7 @@ class Finance:
         tags = body.get("tags") or []
         if not isinstance(tags, list) or len(tags) > 20 or any(not isinstance(t, str) or len(t) > 40 for t in tags):
             raise ValueError("标签最多20项，每项不超过40字")
-        row = {"id": existing.get("id") or hashlib.sha256(selected.encode()).hexdigest()[:24],
+        row = {"id": existing.get("id") or uuid.uuid4().hex[:24],
                "name": name, "paths": paths, "tags": list(dict.fromkeys(t.strip() for t in tags if t.strip())),
                "budget": amount(body.get("budget") or 0), "updated_at": int(time.time())}
         self._write("INSERT INTO managed_projects(id,name,paths,tags,budget,updated_at) VALUES(?,?,?,?,?,?) "
@@ -371,36 +371,47 @@ class Finance:
 
     def _project_rows(self, rng):
         where, args = self._where(rng)
-        rows = self.store.query("SELECT COALESCE(NULLIF(project,''),'(未标注)') project, SUM(cost) cost, "
-                                "SUM(" + TOTAL_EXPR + ") tokens,SUM(requests) requests,"
-                                "COUNT(DISTINCT CASE WHEN session<>'' THEN tool||char(31)||session END) sessions FROM records WHERE " + where + " GROUP BY 1", args)
+        # Group by the owner directly. One distinct session shared across two
+        # worktrees counts once. This replaces a full query for each owner.
+        owned = """WITH owners AS MATERIALIZED (
+            SELECT p.id, paths.value AS path FROM managed_projects p, json_each(p.paths) paths)
+            SELECT o.id owner, CASE WHEN o.id IS NULL THEN COALESCE(NULLIF(r.project,''),'(未标注)') END path, """
+        tail = """ FROM records r LEFT JOIN owners o ON o.path=COALESCE(NULLIF(r.project,''),'(未标注)')
+                   WHERE """ + where + " GROUP BY 1,2"
+        rows = self.store.query(owned + "SUM(cost) cost,SUM(" + TOTAL_EXPR + ") tokens,SUM(requests) requests,"
+            "COUNT(DISTINCT CASE WHEN session<>'' THEN tool||char(31)||session END) sessions" + tail, args)
         today = dt.date.today()
-        monthly = {r["project"]: r["cost"] for r in self.store.query(
-            "SELECT COALESCE(NULLIF(project,''),'(未标注)') project,SUM(cost) cost FROM records WHERE day>=? AND day<=? GROUP BY 1",
-            (str(today.replace(day=1)), str(today)))}
-        raw = {r["project"]: r for r in rows}
-        managed = self.store.query("SELECT * FROM managed_projects ORDER BY name")
-        result, owned = [], set()
-        for item in managed:
-            paths = json.loads(item["paths"])
-            owned.update(paths)
-            sessions = self.store.query_one("SELECT COUNT(*) n FROM (SELECT DISTINCT tool,session FROM records WHERE " +
-                where + " AND session<>'' AND COALESCE(NULLIF(project,''),'(未标注)') IN (" +
-                ",".join("?" for _ in paths) + "))", [*args,*paths])
-            result.append({**item, "paths": paths, "tags": json.loads(item["tags"]),
-                           **{k: sum(raw.get(p, {}).get(k) or 0 for p in paths) for k in ("cost", "tokens", "requests")},
-                           "sessions": int(sessions.get("n") or 0),
-                           "period_cost": sum(monthly.get(p) or 0 for p in paths)})
-        for path, row in raw.items():
-            if path not in owned:
-                result.append({**row, "id": path, "name": path, "paths": [path], "tags": [],
-                               "budget": 0, "period_cost": monthly.get(path) or 0})
-        for row in result:
+        monthly = {(r["owner"],r["path"]): r["cost"] for r in self.store.query(
+            owned + "SUM(cost) cost" + tail, (str(today.replace(day=1)), str(today)))}
+        result = {}
+        for item in self.store.query("SELECT * FROM managed_projects ORDER BY name"):
+            result[(item["id"], None)] = {**item, "paths": json.loads(item["paths"]), "managed": True,
+                "tags": json.loads(item["tags"]), "cost": 0, "requests": 0, "tokens": 0, "sessions": 0}
+        for row in rows:
+            path = row.pop("path")
+            key = (row.pop("owner"), path)
+            item = result.setdefault(key, {"id": path, "name": path, "paths": [path], "tags": [],
+                                           "budget": 0, "managed": False})
+            item.update(row)
+        for key, row in result.items():
+            row["period_cost"] = monthly.get(key) or 0
             row["ratio"] = row["period_cost"] / row["budget"] if row["budget"] else 0
-        return sorted(result, key=lambda r: -r["cost"])
+        return sorted(result.values(), key=lambda r: -r["cost"])
+
+    def history(self, rng):
+        where, args = self._where(rng)
+        rows = self.store.query("SELECT day,tool,SUM(tokens) tokens,SUM(requests) requests,"
+            "SUM(records) records,SUM(actual) actual,SUM(estimated) estimated,SUM(unpriced) unpriced,"
+            "MAX(archived_at) archived_at FROM usage_archive WHERE " + where +
+            " GROUP BY day,tool ORDER BY day DESC,tool", args)
+        return {"enabled": bool(self.cfg and self.cfg.get("retain_history")), "rows": rows,
+                "all_records": self.store.query_one("SELECT COALESCE(SUM(records),0) n FROM usage_archive")["n"]}
 
     def _costs(self, rng, prices):
         where, args = self._where(rng)
+        by_model = {}
+        for price in prices:
+            by_model.setdefault(price["model"], []).append(price)
         tiered = sorted({p["model"] for p in prices if p.get("rules")})
         timed = sorted({p["model"] for p in prices if any("utc_days" in rule or "utc_start" in rule for rule in p.get("rules") or [])})
         prompt = ("CASE WHEN lower(trim(model)) IN (" + ",".join("?" for _ in tiered) +
@@ -424,9 +435,9 @@ class Finance:
                 total[kind + "_records"] += row["records"]
             if kind != "unknown":
                 total["priced_tokens"] += row["tokens"] or 0
-            candidates = [p for p in prices if p["model"] == (row["model"] or "").strip().lower()]
+            candidates = by_model.get((row["model"] or "").strip().lower(), ())
             def repriced(at, unknown_key):
-                if row["cost_source"] == "usage-unavailable":
+                if row["cost_source"] in ("usage-unavailable", "currency-unconfirmed"):
                     total[unknown_key] += row["records"]
                     return cost
                 match = next((p for p in candidates if p["effective_from"] <= at
@@ -461,6 +472,10 @@ class Finance:
         if not reader.fieldnames or not {"date", "model", "cost_usd"}.issubset(reader.fieldnames):
             raise ValueError("CSV需要date,model,cost_usd列，可选tool,project；日期为YYYY-MM-DD，金额为USD")
         grouped, errors, project_labels = {}, [], {}
+        managed, names = {}, {}
+        for item in self.store.query("SELECT id, name, paths FROM managed_projects"):
+            managed[item["id"]] = tuple(sorted(json.loads(item["paths"])))
+            names.setdefault(item["name"], []).append(item["id"])
         for number, row in enumerate(reader, 2):
             if number > 10001:
                 raise ValueError("CSV最多10000行")
@@ -470,9 +485,20 @@ class Finance:
                 if not model or len(model) > 200 or None in row:
                     raise ValueError("模型为空、过长或列数不正确")
                 project = (row.get("project") or "").strip()
-                if project and not self.store.query_one("SELECT id FROM managed_projects WHERE id=?", (project,)):
-                    project = self._project_paths(project)[0]
-                paths = tuple(sorted(self._project_paths(project))) if project else ()
+                if project in names and project not in managed:
+                    if len(names[project]) != 1:
+                        raise ValueError("项目重名，请填写完整路径或项目 ID")
+                    project_id = names[project][0]
+                else:
+                    project_id = project
+                if project_id in managed:
+                    paths = managed[project_id]
+                elif project:
+                    from .adapters import norm_project
+                    project = norm_project(project)
+                    paths = (project,)
+                else:
+                    paths = ()
                 key = (date, model, (row.get("tool") or "").strip(), paths)
                 project_labels[key] = project
                 grouped[key] = grouped.get(key, 0) + amount(row.get("cost_usd"))
@@ -481,29 +507,87 @@ class Finance:
         if not grouped and not errors:
             errors.append({"line": 2, "error": "CSV没有数据行"})
         groups = {}
+        for date, model, tool, paths in grouped:
+            # Detect overlaps in linear time (a 10,000-line bill may contain
+            # thousands of distinct projects on the very same model/day).
+            seen = groups.setdefault((date, model), set())
+            overlap = False
+            for path in paths or ("",):
+                if any((t,p) in seen for t in (tool if tool else None, "")
+                       for p in (path if path else None, "")):
+                    overlap = True
+                seen.update(((tool,path), (None,path), (tool,None), (None,None)))
+            if overlap:
+                errors.append({"line": 0, "error": "%s %s存在范围重叠的账单行，请统一工具和项目粒度" % (date,model)})
+        # Read each billed date once, even when thousands of models or
+        # project lines share it. A wildcard and a narrower scope must not
+        # claim the same records in an import.
+        scope = {}
         for key in grouped:
-            group = groups.setdefault(key[:2], [])
-            if any((not a[2] or not key[2] or a[2] == key[2]) and
-                   (not a[3] or not key[3] or set(a[3]).intersection(key[3])) for a in group):
-                errors.append({"line": 0, "error": "%s %s存在范围重叠的账单行，请统一工具和项目粒度" % key[:2]})
-            group.append(key)
+            date, model, tool, paths = key
+            for path in paths or ("",):
+                scope[(date, model, tool, path)] = key
+        matched = {}
+        out_of_scope = set()
+        dates = sorted({k[0] for k in grouped})
+        for i in range(0, len(dates), 400):
+            batch = dates[i:i+400]
+            sql = """SELECT day,lower(trim(model)) model,tool,COALESCE(NULLIF(project,''),'(未标注)') path,
+                       cost_kind, cost_source, price_version, COUNT(*) n, SUM(cost) cost,
+                       SUM(requests) calls, SUM(""" + TOTAL_EXPR + """) tokens
+                       FROM records WHERE day IN (""" + ",".join("?" for _ in batch) + ") GROUP BY 1,2,3,4,5,6,7"
+            for r in self.store.iter_query(sql, batch):
+                pair = (r["day"], r["model"])
+                if pair not in groups:
+                    continue
+                out_of_scope.add(pair)
+                key = next((scope[(*pair, t, p)] for t in (r["tool"], "") for p in (r["path"], "")
+                            if (*pair, t, p) in scope), None)
+                if key is None:
+                    continue
+                m = matched.setdefault(key, {"actual":0, "estimated":0, "records":0, "unknown":0, "free":0,
+                    "calls":0, "tokens":0, "currency":0, "versions":set()})
+                m["records"] += r["n"]
+                m["calls"] += r["calls"] or 0
+                m["tokens"] += r["tokens"] or 0
+                kind = r["cost_kind"]
+                if kind in ("actual", "estimated"):
+                    m[kind] += r["cost"] or 0
+                elif kind in ("unknown", "free"):
+                    m[kind] += r["n"]
+                if r["cost_source"] == "currency-unconfirmed":
+                    m["currency"] += r["n"]
+                if r["price_version"] and kind == "estimated":
+                    m["versions"].add(r["price_version"])
         results = []
         for key, billed in sorted(grouped.items()):
             date, model, tool, paths = key
             project = project_labels[key]
-            sql, args = "day=? AND lower(trim(model))=?", [date, model]
-            if tool:
-                sql += " AND tool=?"
-                args.append(tool)
-            if paths:
-                sql += " AND COALESCE(NULLIF(project,''),'(未标注)') IN (" + ",".join("?" for _ in paths) + ")"
-                args.extend(paths)
-            matched = self.store.query_one("SELECT COALESCE(SUM(cost),0) cost,COUNT(*) records,"
-                                           "SUM(CASE WHEN cost_kind='unknown' THEN 1 ELSE 0 END) unknown FROM records WHERE " + sql, args)
-            recorded = matched.get("cost") or 0
+            m = matched.get(key, {})
+            recorded = m.get("actual", 0) + m.get("estimated", 0)
+            diff = round(billed - recorded, 8)
+            hints = []
+            if not m:
+                hints.append("scope" if key[:2] in out_of_scope else "missing")
+            else:
+                if m["currency"]:
+                    hints.append("currency")
+                if m["unknown"] > m["currency"]:
+                    hints.append("unpriced")
+                if diff and m["estimated"]:
+                    hints.append("estimate")
+                if diff and len(m["versions"]) > 1:
+                    hints.append("versions")
+                if diff and m["free"]:
+                    hints.append("free")
+                if not hints:
+                    hints.append("match" if not diff else "billed_more" if diff > 0 else "billed_less")
             results.append({"date": date, "model": model, "tool": tool, "project": project, "project_paths": list(paths),
-                            "billed": billed, "recorded": recorded, "difference": round(billed - recorded, 8),
-                            "matched_records": matched.get("records") or 0, "unknown_records": matched.get("unknown") or 0})
+                            "billed": billed, "recorded": recorded, "difference": diff,
+                            "matched_records": m.get("records", 0), "unknown_records": m.get("unknown", 0),
+                            "actual": m.get("actual", 0), "estimated": m.get("estimated", 0),
+                            "tokens": m.get("tokens", 0), "calls": m.get("calls", 0), "hints": hints,
+                            "price_versions": sorted(m.get("versions", ()))[:8]})
         totals = {k: round(sum(r[k] for r in results), 8) for k in ("billed", "recorded", "difference")}
         result = {"ok": True, "rows": results, "totals": totals, "errors": errors, "importable": bool(results and not errors),
                   "data_version": self.store.version, "created_at": int(time.time()),
@@ -530,27 +614,61 @@ class Finance:
         start, end, _, _ = range_bounds(rng)
         if not start:
             return []
-        days = (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days + 1
-        previous_end = dt.date.fromisoformat(start) - dt.timedelta(days=1)
-        previous_start = previous_end - dt.timedelta(days=days - 1)
-        result = []
+        first = dt.date.fromisoformat(start)
+        days = (dt.date.fromisoformat(end) - first).days + 1
+        if first.toordinal() <= days:
+            return []
+        previous = str(first - dt.timedelta(days=days))
+        results = []
+        owners = """WITH owners AS MATERIALIZED (
+            SELECT p.id,p.name,paths.value AS path FROM managed_projects p, json_each(p.paths) paths) """
         for kind in ("model", "project", "tool"):
-            group = {"project": "COALESCE(NULLIF(project,''),'(未标注)')",
-                     "model": "COALESCE(NULLIF(lower(trim(model)),''),'未知模型')"}.get(kind, kind)
-            rows = self.store.query("SELECT " + group + " name,"
-                "SUM(CASE WHEN day>=? THEN cost ELSE 0 END) current_cost,"
-                "SUM(CASE WHEN day<? THEN cost ELSE 0 END) previous_cost FROM records "
-                "WHERE day>=? AND day<=? GROUP BY " + group, (start, start, str(previous_start), end))
-            for row in rows:
-                current, previous = row["current_cost"] or 0, row["previous_cost"] or 0
-                if current > previous and current > 0:
-                    result.append({"kind": kind, "title": row["name"] or "(未标注)",
-                        "detail": "本期与上一等长周期的费用增量；点击核对调用明细",
-                        "current_cost": current, "previous_cost": previous, "delta": current - previous,
-                        kind: row["name"], "range": rng})
-        return sorted(result, key=lambda r: -r["delta"])[:12]
+            group = {"project": "COALESCE(o.id,NULLIF(r.project,''),'(未标注)')",
+                     "model": "COALESCE(NULLIF(lower(trim(model)),''),'未知模型')"}.get(kind, "tool")
+            join = " LEFT JOIN owners o ON o.path=COALESCE(NULLIF(r.project,''),'(未标注)')" if kind == "project" else ""
+            title = "COALESCE(o.name," + group + ")" if join else group
+            sql = (owners if join else "") + f"""
+                SELECT {group} ident, {title} label, day>=? current,
+                       SUM(cost) cost, SUM({TOTAL_EXPR}) tokens, SUM(requests) calls,
+                       SUM(cache_read) cached, SUM(input+cache_read+cache_write) prompt,
+                       SUM(CASE WHEN cost_kind='unknown' THEN 1 ELSE 0 END) unpriced,
+                       SUM(CASE WHEN cost_kind='estimated' THEN cost ELSE 0 END) estimated,
+                       COUNT(DISTINCT day) days
+                FROM records r {join} WHERE day>=? AND day<=? GROUP BY 1,3"""
+            buckets = {}
+            for row in self.store.iter_query(sql, (start, previous, end)):
+                buckets.setdefault(row["ident"], {})[row["current"]] = row
+            items = []
+            for ident, periods in buckets.items():
+                cur, old = periods.get(1), periods.get(0)
+                if not cur or not cur["cost"]:
+                    continue
+                delta = cur["cost"] - (old["cost"] if old else 0)
+                if delta < 0.000001:
+                    continue
+                comparable = bool(old and old["cost"] > 0)
+                ratio = delta / old["cost"] if comparable else None
+                level = ("new" if not comparable else "spike" if ratio >= 0.30 - 1e-9 and delta >= 1 - 1e-9
+                         else "growth")
+                # Hold previous blended cost per token fixed, then attribute
+                # the remainder to rate/mix. This is a decomposition, not a
+                # causal claim about provider pricing or caching.
+                volume = None
+                if comparable and old["tokens"] and cur["tokens"] and not (old["unpriced"] or cur["unpriced"]):
+                    volume = (cur["tokens"] - old["tokens"]) * old["cost"] / old["tokens"]
+                def metrics(item):
+                    return {k:item[k] for k in ("tokens","calls","cached","prompt","unpriced","estimated","days")} if item else {}
+                items.append({"kind": kind, kind: ident, "title": cur["label"] or "(未标注)",
+                    "current_cost": cur["cost"], "previous_cost": old["cost"] if old else None,
+                    "delta": delta if comparable else None, "range": rng, "ratio": ratio, "level": level,
+                    "previous_range": previous + "~" + str(first - dt.timedelta(days=1)),
+                    "volume_delta": volume, "mix_delta": delta - volume if volume is not None else None,
+                    "current": metrics(cur), "previous": metrics(old)})
+            results.extend(sorted(items, key=lambda x: ({"spike":0,"new":2,"growth":1}[x["level"]],
+                                  -(x["delta"] or x["current_cost"])))[:30])
+        return results
 
-    def dashboard(self, rng="30d", internal_offset=0, internal_limit=50):
+    def dashboard(self, rng="30d", internal_offset=0, internal_limit=50, *, include_analysis=True):
         where, args = self._where(rng)
         prices = self.prices()
         quality = self.store.query_one("SELECT COUNT(*) records,COALESCE(SUM(" + TOTAL_EXPR + "),0) tokens FROM records WHERE " + where, args)
@@ -608,11 +726,25 @@ class Finance:
             "json_extract(report,'$.totals.difference') difference FROM reconciliations ORDER BY created_at DESC,rowid DESC")
         return {"ok": True, "range": rng, "summary": self._costs(rng, prices), "projects": self._project_rows(rng),
                 "quality": quality, "prices": prices, "reconciliations": reports,
-                "anomalies": self.anomalies(rng), "internal": internal,
+                "anomalies": self.anomalies(rng) if include_analysis else None,
+                "history": self.history(rng), "internal": internal,
                 "price_audit": self.store.query("SELECT action,before_json,after_json,created_at FROM finance_audit WHERE action LIKE 'price_%' ORDER BY id DESC LIMIT 50")}
 
     def action(self, body):
         action = body.get("action")
+        if action == "history_clear":
+            if body.get("confirm") is not True:
+                raise ValueError("请确认清除历史汇总")
+            self._write("DELETE FROM usage_archive", ())
+            return {"ok": True}
+        if action == "project_release":
+            with self.store.locked():
+                existing = self.store.query_one("SELECT * FROM managed_projects WHERE id=?", (str(body.get("id") or ""),))
+                if not existing:
+                    raise ValueError("项目归属已变更")
+                self._write("DELETE FROM managed_projects WHERE id=?", (existing["id"],),
+                            ("project_release", existing, {}))
+            return {"ok": True}
         if action == "project_save":
             return self.save_project(body)
         if action == "price_save":

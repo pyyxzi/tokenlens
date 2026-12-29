@@ -8,14 +8,24 @@ on:
 
 jobs:
   backend:
-    name: Backend tests (Python)
-    runs-on: ubuntu-latest
+    name: Backend tests (Python ${{ matrix.python }} / ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.12"
+          - os: windows-latest
+            python: "3.14"
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "${{ matrix.python }}"
 
       - name: Install runtime dependencies
         run: pip install -r backend/requirements.txt
@@ -49,8 +59,8 @@ jobs:
             node --check "$script"
           done
 
-      - name: Test derived usage metrics
-        run: node --test tools/test_usage_metrics.cjs
+      - name: Test usage metrics, assistant review and dashboard interactions
+        run: node --test tools/test_usage_metrics.cjs tools/test_assistant_ui.cjs tools/test_workbench.cjs
 
   rust:
     name: Rust host check

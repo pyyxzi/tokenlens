@@ -242,7 +242,7 @@ def signals(snapshot):
             [top, summary], priority=96, severity='warning', target='sources' if missing_name else 'prices', values={'unknown_tokens':current['unknown_tokens'],
                 'unknown_records':current['unknown_records'], 'model':top['name'], 'model_unknown_tokens':value['unknown_tokens']})
     delta = current['cost']-previous['cost']
-    if delta:
+    if delta and previous['records'] and previous['cost_complete'] and current['cost_complete']:
         direction = '增加' if delta > 0 else '减少'
         projects = sorted(snapshot['groups']['project'], key=lambda item:item['metrics']['cost_delta'], reverse=delta>0)
         contributors = [item for item in projects if item['metrics']['cost_delta']*delta > 0][:2]

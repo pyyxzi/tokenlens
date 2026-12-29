@@ -133,6 +133,14 @@ def csv_cell(value):
     return value
 
 
+def display_units(cfg):
+    """Share the desktop display preference without changing stored USD amounts."""
+    currency = cfg.get("display_currency") or "auto"
+    if currency == "auto":
+        currency = "usd" if cfg.get("language") == "en-US" else "cny"
+    return {"display_currency": currency.upper(), "usd_to_cny": cfg.get("usd_to_cny") or USD_TO_CNY}
+
+
 def cost_quality(store, agg, rng):
     """Explain recorded amounts without loading request payloads into Python."""
     where, args = agg._where(rng)
@@ -926,13 +934,18 @@ def make_handler(app: App):
                 # without pulling the whole dashboard.
                 with export_snapshot(app.store) as snapshot:
                     agg = query_aggregator(snapshot, app.cfg, request_filters(q))
-                    return self.json_out({"ok": True, "budget": agg.budget("month", app.cfg)})
+                    return self.json_out({"ok": True, "budget": {**agg.budget("month", app.cfg), **display_units(app.cfg)}})
             if path == "/api/summary":
                 filters = request_filters(q, rng)
                 with export_snapshot(app.store) as snapshot:
                     agg = query_aggregator(snapshot, app.cfg, filters)
+                    if q.get("brief") == "1":
+                        return self.json_out({"ok": True, "range": filters["range"],
+                                              "summary": agg.overview_totals(filters["range"]),
+                                              "data_version": snapshot.version})
                     summary = agg.summary(filters["range"])
                     summary.update(cost_quality(snapshot, agg, filters["range"]))
+                    summary.update(display_units(app.cfg))
                     summary["cost_cny"] = round((summary.get("cost") or 0) *
                                                 float(app.cfg.get("usd_to_cny") or USD_TO_CNY), 4)
                     bounds = range_bounds(filters["range"])
@@ -1043,8 +1056,11 @@ def make_handler(app: App):
                 except (TypeError, ValueError):
                     internal_limit = 50
                 with export_snapshot(app.store) as snapshot:
-                    return self.json_out(Finance(snapshot, app.cfg, initialize=False).dashboard(
-                        rng, internal_offset=internal_offset, internal_limit=internal_limit))
+                    manager = Finance(snapshot, app.cfg, initialize=False)
+                    if q.get("section") == "anomalies":
+                        return self.json_out({"anomalies": manager.anomalies(rng)})
+                    return self.json_out(manager.dashboard(rng, internal_offset=internal_offset,
+                        internal_limit=internal_limit, include_analysis=q.get("defer_analysis") != "1"))
             if path == "/api/diagnostics":
                 return self._send(200, json.dumps(diagnostics.snapshot(app), ensure_ascii=False,
                                                   indent=2).encode("utf-8"),
@@ -1262,6 +1278,8 @@ def make_handler(app: App):
             if path == "/api/ai-settings/check":
                 result=self.run_ai("availability",app.ai_settings.check,body=body)
                 return self.json_out(result)
+            if path == "/api/ai-settings/manage":
+                return self.json_out(app.ai_settings.manage(body))
             if path == "/api/ai-settings/save":
                 return self.json_out(app.ai_settings.save(body))
             if path == "/api/ai-settings/models":

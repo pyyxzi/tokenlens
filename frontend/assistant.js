@@ -3,12 +3,12 @@
   'use strict';
   let api,apiStream,toast,drill,navigate,pricesChanged,english=false,state=null,connection=null;
   let ranges='7d',localSnapshot=null,diagnosis=null,report=null,chat=[],draft='',priceResult=null;
-  let reportPeriod='weekly',reportStart='',reportEnd='',pricePolicy='auto',priceUrl='',priceProvider='';
+  let reportPeriod='weekly',reportStart='',reportEnd='',pricePolicy='direct',priceUrl='',priceProvider='';
   let analysisContext={range:'7d',tool:'',model:'',project:'',cost_basis:'total_cost'},priceModel='';
   let contextChanged;
   let tab='chat';const tabScroll={chat:0,reports:0,prices:0};let chatScroll=0,followChat=true,forceChatFollow=false,priceSelections={},priceApplied={},priceSaving=false,priceSaveMessage='',deletingReport='';
   const tasks=Object.fromEntries(['chat','reports','prices'].map(lane=>[lane,{busy:false,kind:null,controller:null,ticket:0,status:{text:'',error:false},ready:false}]));
-  let snapshotRequest=0,loadRequest=0,paintTimer=0,messageId=0;
+  let snapshotRequest=0,loadRequest=0,paintTimer=0,messageId=0,connectionRevision=0;
   const laneFor=kind=>['weekly','monthly','report'].includes(kind)?'reports':['prices-fill','prices-restore'].includes(kind)?'prices':'chat';
   const $=selector=>document.querySelector(selector),t=(zh,en)=>english?en:zh;
   const visible=lane=>tab===lane&&$('.view.active')?.dataset.view==='assistant';
@@ -17,11 +17,11 @@
   const rangeSelect=()=>{const options=[['today','今天','Today'],['7d','最近 7 天','Last 7 days'],['30d','最近 30 天','Last 30 days'],['90d','最近 90 天','Last 90 days'],['365d','最近一年','Last year'],['all','全部时间','All time']];if(!options.some(([v])=>v===ranges))options.push([ranges,ranges,ranges]);return `<select class="aa-range" id="aaRange" aria-label="${t('分析时间范围','Analysis range')}" >${options.map(([value,zh,en])=>`<option value="${esc(value)}" ${ranges===value?'selected':''}>${esc(t(zh,en))}</option>`).join('')}</select>`;};
   const context=()=>{const task=tasks[tab];return {t,btn:(action,label,cls,extra='')=>btn(action,label,cls,extra+' data-aa-lane="'+tab+'"'),english,state,connection,diagnosis,localSnapshot,report,reportPeriod,reportStart,reportEnd,pricePolicy,priceUrl,priceProvider,priceModel,analysisContext,priceSelections,priceApplied,priceSaving,priceSaveMessage,chat,draft,priceResult,busy:task.busy,activeTask:task.kind,status:task.status,rangeSelect};};
   function taskTabs(){
-    const labels={chat:t('AI 分析','AI analysis'),reports:t('AI 报告','AI reports'),prices:t('价格更新','Price updates')};
+    const labels={chat:t('用量分析','Usage analysis'),reports:t('AI 报告','AI reports'),prices:t('价格更新','Price updates')};
     $('#aaTabs').querySelectorAll('[data-aa-tab]').forEach(button=>{const lane=button.dataset.aaTab,task=tasks[lane];button.innerHTML=esc(labels[lane])+(task.busy?`<span class="aa-task-badge running" role="img" aria-label="${t('运行中','Running')}"></span>`:task.ready?`<span class="aa-task-badge ${task.status.error?'error':'ready'}" role="img" aria-label="${t(task.status.error?'任务失败':'任务完成',task.status.error?'Failed':'Completed')}"></span>`:'');button.title=task.busy?task.status.text:task.ready?task.status.error?task.status.text:t('任务已完成，点击查看','Completed, select to view'):'';});
   }
   function heading(){
-    $('#aaModelLabel').textContent=connection?.model||t('请在设置中选择模型','Choose a model in Settings');$('#aaConnect').classList.toggle('ready',!!connection);$('#aaConnect').title=t('在设置中修改分析模型','Change the model in Settings');$('#aaRoot .aa-connection small').textContent=t('分析模型','Model');
+    $('#aaModelLabel').textContent=connection?.model||t('未连接 · 模型设置','Set up model');$('#aaConnect').classList.toggle('ready',!!connection);$('#aaConnect').title=t('配置 AI 助手','Configure assistant');$('#aaRoot .aa-connection small').textContent=t('分析模型','Model');
     $('#aaRoot .aa-hero-copy p').textContent=tab==='reports'?t('生成周报、月报或所选日期的使用报告。','Generate weekly, monthly or custom usage reports.'):tab==='prices'?t('查询最新公开价格，确认后保存并更新估算。','Find public prices, review and apply them to estimates.'):t('用记录回答问题，让建议有据可查。','Answers and recommendations grounded in your records.');
     taskTabs();$('#aaTabs').setAttribute('aria-label',t('AI 助手功能','AI assistant tools'));$('#aaRoot').dataset.tab=tab;
     $('#aaTabs').querySelectorAll('[data-aa-tab]').forEach(button=>{const selected=button.dataset.aaTab===tab;button.classList.toggle('active',selected);button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;});$('#aaBody').setAttribute('aria-labelledby',{chat:'aaTabChat',reports:'aaTabReports',prices:'aaTabPrices'}[tab]);
@@ -29,7 +29,9 @@
   }
   async function load(){
     const request=++loadRequest,next=await api('/api/assistant/state');if(request!==loadRequest)return state;state=next;const selected=state.selection;
+    const prior=connection;
     connection=selected?.configured?{connection_id:selected.connection_id,model:selected.model,protocol:selected.protocol,thinking:selected.thinking||'auto'}:null;
+    if(prior?.connection_id!==connection?.connection_id||prior?.model!==connection?.model)connectionRevision++;
     if(priceResult?.confirmed&&state.active_price_versions){
       for(const row of priceResult.rows)row.priceInactive=!!row.priceVersion&&state.active_price_versions[row.model.trim().toLowerCase()]!==row.priceVersion;
       priceSaveMessage=priceResult.confirmationMessage||priceSaveMessage;
@@ -59,7 +61,7 @@
     const input=$('#aaChatInput');if(input){resizeInput(input);input.oninput=()=>{draft=input.value;resizeInput(input);};input.onkeydown=event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();if(!tasks.chat.busy)run('chat');}};$('#aaChatForm').onsubmit=event=>{event.preventDefault();run('chat');};}
     if(tab==='reports'){$('#aaReportStart').oninput=event=>reportStart=event.target.value;$('#aaReportEnd').oninput=event=>reportEnd=event.target.value;$('#aaReportHistory').onchange=()=>{deletingReport='';$('#aaDeleteReportConfirm').hidden=true;};$('#aaReportForm').onsubmit=event=>{event.preventDefault();if(tasks.reports.busy)return;if(!reportStart||!reportEnd||reportStart>reportEnd){$('#aaReportDialogError').textContent=t('请选择有效的开始和结束日期。','Choose valid start and end dates.');return;}run('report');};}
     if(tab==='prices'){$('#aaPriceModel').oninput=event=>priceModel=event.target.value.trim();$('#aaPricePolicy').onchange=event=>{pricePolicy=event.target.value;draw();};$('#aaPriceUrl').oninput=event=>priceUrl=event.target.value;$('#aaPriceProvider').oninput=event=>priceProvider=event.target.value;}
-    const log=$('#aaConversation');if(log)log.scrollTop=followChat?log.scrollHeight:chatScroll;
+    const log=$('#aaConversation');if(log)log.scrollTop=chat.length?(followChat?log.scrollHeight:chatScroll):0;
     if(focused&&input){input.focus({preventScroll:true});if(selection)input.setSelectionRange(...selection);}body.scrollTop=scroll;
   }
   function showTab(value){
@@ -99,8 +101,32 @@
     }catch(error){$('#aaPriceConfirmStatus').textContent=error.message;$('#aaPriceConfirmStatus').classList.add('error');}
     finally{priceSaving=false;drawPrice();}
   }
+  function configure(){
+    window.TLAISettings.open('assistant');
+  }
   async function action(button){
     const value=button.dataset.aaAction;
+    if(value==='configure')return configure();
+    if(value==='retry-load')return window.TLAssistant.render(english?'en-US':'zh-CN');
+    if(value==='reload-snapshot'){
+      setStatus('');button.disabled=true;
+      button.textContent=t('读取中…','Loading…');
+      try{await refreshSnapshot();}
+      finally{button.disabled=false;button.textContent=t('刷新摘要','Refresh summary');}
+      return;
+    }
+    if(value==='copy-local'){
+      const snapshot=localSnapshot;
+      if(!snapshot)return;
+      const {bounds,current}=snapshot;
+      const lines=['TokenLens · '+bounds.start+' — '+bounds.end,
+        t('本地用量摘要','Local usage summary')+' · '+current.tokens+' Token · '+current.requests+t(' 次调用',' calls'),
+        ...Array.from(document.querySelectorAll('.aa-totals>div,.aa-inspect button,.aa-ledger footer'),
+          el=>el.innerText.replace(/↗/g,'').trim().replace(/\n+/g,' · '))];
+      try{await navigator.clipboard.writeText(lines.join('\n'));toast(t('已复制本地摘要','Local summary copied'),'ok');}
+      catch(_){toast(t('无法访问剪贴板','Clipboard unavailable'),'err');}
+      return;
+    }
     if(value==='stop'){tasks[button.dataset.aaLane||tab]?.controller?.abort();return;}
     if(value==='dismiss-price'){priceResult=null;draw();return;}
     if(value==='dismiss-report'){report=null;draw();return;}
@@ -121,7 +147,7 @@
       finally{task.busy=false;task.kind=null;task.controller=null;task.ready=!visible('prices');taskTabs();if(visible('prices'))draw();}return;
     }
     if(value==='drill'){try{closeReport();drill(JSON.parse(button.dataset.filter||'{}'));}catch(error){setStatus(error.message,true);}return;}
-    if(value==='clear-chat'){if(tasks.chat.busy)return;chat=[];draft='';tasks.chat.status={text:'',error:false};draw();$('#aaChatInput')?.focus();return;}
+    if(value==='clear-chat'){if(tasks.chat.busy)return;chat=[];draft='';if($('#aaChatInput'))$('#aaChatInput').value='';tasks.chat.status={text:'',error:false};draw();$('#aaChatInput')?.focus();return;}
     if(value==='suggest'){draft=button.dataset.question;$('#aaChatInput').value=draft;resizeInput($('#aaChatInput'));$('#aaChatInput').focus();return;}
     if(value==='signal-action'){const filter=JSON.parse(button.dataset.filter||'{}'),target=button.dataset.target;
       closeReport();if(['pricing','prices'].includes(target))openPrices(filter.model);else if(['session','sources'].includes(target)&&navigate)navigate(target,filter);else drill(filter);return;
@@ -141,20 +167,20 @@
   }
   async function run(kind){
     const lane=laneFor(kind),task=tasks[lane];if(task.busy||(lane==='prices'&&priceSaving))return;
-    if(!connection?.model){setStatus(t('请先在设置中配置 AI 助手模型。','Configure the assistant model in Settings first.'),true,lane);if(navigate)navigate('settings',{});return;}
+    if(!connection?.model){configure();return;}
     const body={action:kind,range:ranges,context:{...analysisContext}};let item=null;
     if(kind==='report')body.range=reportStart+'~'+reportEnd;
     if(kind==='chat'){
       body.prompt=($('#aaChatInput')?.value??draft).trim();if(!body.prompt)return;
-      body.messages=chat.filter(row=>!row.pending&&!row.error).slice(-20).map(row=>({role:row.role,content:row.content.slice(0,12000)}));
-      chat.push({id:String(++messageId),role:'user',content:body.prompt});item={id:String(++messageId),role:'assistant',content:'',pending:true,model:connection.model};chat.push(item);draft='';if($('#aaChatInput'))$('#aaChatInput').value='';forceChatFollow=true;
+      body.messages=chat.filter(row=>row.connectionRevision===connectionRevision&&!row.pending&&!row.error).slice(-20).map(row=>({role:row.role,content:row.content.slice(0,12000)}));
+      chat.push({id:String(++messageId),connectionRevision,role:'user',content:body.prompt});item={id:String(++messageId),connectionRevision,role:'assistant',content:'',pending:true,model:connection.model};chat.push(item);draft='';if($('#aaChatInput'))$('#aaChatInput').value='';forceChatFollow=true;
     }
     if(kind==='prices-fill'){
       if(!priceModel&&!(state?.models||[]).length)return setStatus(t('暂无已使用模型，可先扫描使用记录。','No used models yet. Scan usage records first.'),true,lane);
       if(priceModel)body.models=[priceModel];body.preview_only=true;body.source_policy=pricePolicy;
       if(pricePolicy==='provider'){if(!priceUrl.trim()||!priceProvider.trim())return setStatus(t('请填写服务商名称与公开价格地址。','Enter a provider name and public pricing URL.'),true,lane);body.scope='provider';body.source_url=priceUrl.trim();body.provider=priceProvider.trim();}
     }
-    if(kind==='diagnose'){snapshotRequest++;item={id:String(++messageId),role:'assistant',content:'',pending:true,task:'diagnose',model:connection.model};chat.push(item);forceChatFollow=true;}
+    if(kind==='diagnose'){snapshotRequest++;item={id:String(++messageId),connectionRevision,role:'assistant',content:'',pending:true,task:'diagnose',model:connection.model};chat.push(item);forceChatFollow=true;}
     // Bound retained history while preserving every running answer's object identity.
     if(chat.length>40)chat.splice(0,chat.length-40);
     task.busy=true;task.kind=kind;task.ready=false;const controller=new AbortController();task.controller=controller;const ticket=++task.ticket,taskContext=JSON.stringify(analysisContext);setStatus(t(kind==='prices-fill'?'正在查询最新价格…':'正在读取统计数据…',kind==='prices-fill'?'Checking latest prices…':'Reading your usage statistics…'),false,lane);draw();let final=null,streamText='';
@@ -190,9 +216,10 @@
   }
   function openPrices(value=''){const model=typeof value==='object'?value?.model:value;priceModel=model==='未知模型'?'':String(model||'');showTab('prices');if(state)draw();}
   window.TLAssistant={
-    init(deps){$('#aaBody').addEventListener('click',event=>{const button=event.target.closest('[data-aa-action]');if(button)action(button);});contextChanged=deps.contextChanged;api=deps.api;apiStream=deps.apiStream;toast=deps.toast;drill=deps.drill;navigate=deps.navigate;pricesChanged=deps.pricesChanged;english=deps.language==='en-US';try{const saved=localStorage.getItem('tl.assistant.tab');if(['reports','prices'].includes(saved))tab=saved;else if(saved==='tools')tab='reports';}catch(_){}$('#aaConnect').onclick=()=>navigate?.('settings',{});const tabs=[...$('#aaTabs').querySelectorAll('[data-aa-tab]')];for(const button of tabs){button.onclick=()=>showTab(button.dataset.aaTab);button.onkeydown=event=>{const index=tabs.indexOf(button),next=event.key==='ArrowRight'?(index+1)%tabs.length:event.key==='ArrowLeft'?(index+tabs.length-1)%tabs.length:event.key==='Home'?0:event.key==='End'?tabs.length-1:-1;if(next<0)return;event.preventDefault();showTab(tabs[next].dataset.aaTab);tabs[next].focus({preventScroll:true});};}$('#aaReportPreviewBody').addEventListener('click',event=>{const button=event.target.closest('[data-aa-action]');if(button)action(button);});$('#aaReportClose').onclick=closeReport;$('#aaReportExport').onclick=downloadReport;$('#aaPriceClose').onclick=closePrice;$('#aaPriceCancel').onclick=closePrice;$('#aaPriceConfirm').onclick=confirmPrices;$('#aaPricePreview').oncancel=event=>{if(priceSaving)event.preventDefault();};},
-    async refresh(){await load();draw();},
-    async render(language){english=language==='en-US';window.TLMoney?.configure({language});try{await load();}catch(error){$('#aaBody').innerHTML=`<p class="aa-message-error">${esc(error.message)}</p>`;return;}draw();if(!localSnapshot)refreshSnapshot();},
+    init(deps){$('#aaBody').addEventListener('click',event=>{const button=event.target.closest('[data-aa-action]');if(button)action(button);});contextChanged=deps.contextChanged;api=deps.api;apiStream=deps.apiStream;toast=deps.toast;drill=deps.drill;navigate=deps.navigate;pricesChanged=deps.pricesChanged;english=deps.language==='en-US';try{const saved=localStorage.getItem('tl.assistant.tab');if(['reports','prices'].includes(saved))tab=saved;else if(saved==='tools')tab='reports';}catch(_){}$('#aaConnect').onclick=configure;const tabs=[...$('#aaTabs').querySelectorAll('[data-aa-tab]')];for(const button of tabs){button.onclick=()=>showTab(button.dataset.aaTab);button.onkeydown=event=>{const index=tabs.indexOf(button),next=event.key==='ArrowRight'?(index+1)%tabs.length:event.key==='ArrowLeft'?(index+tabs.length-1)%tabs.length:event.key==='Home'?0:event.key==='End'?tabs.length-1:-1;if(next<0)return;event.preventDefault();showTab(tabs[next].dataset.aaTab);tabs[next].focus({preventScroll:true});};}$('#aaReportPreviewBody').addEventListener('click',event=>{const button=event.target.closest('[data-aa-action]');if(button)action(button);});$('#aaReportClose').onclick=closeReport;$('#aaReportExport').onclick=downloadReport;$('#aaPriceClose').onclick=closePrice;$('#aaPriceCancel').onclick=closePrice;$('#aaPriceConfirm').onclick=confirmPrices;$('#aaPricePreview').oncancel=event=>{if(priceSaving)event.preventDefault();};},
+    async refresh(){connectionRevision++;await load();draw();if(!localSnapshot)refreshSnapshot();},
+    invalidate(){snapshotRequest++;localSnapshot=null;if(state&&visible('chat'))refreshSnapshot();},
+    async render(language){english=language==='en-US';window.TLMoney?.configure({language});try{await load();}catch(error){$('#aaBody').innerHTML=`<p class="aa-message-error">${esc(error.message)}</p>${btn('retry-load',t('重试','Retry'))}`;return;}draw();if(!localSnapshot)refreshSnapshot();},
     language(value){english=value==='en-US';if(state)draw();},
     selected(){return connection?{...connection}:null;},
     showTab,setContext,getContext(){return {...analysisContext};},openPrices

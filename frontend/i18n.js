@@ -36,7 +36,6 @@
     '未通过': 'Not passed',
     '统计数据不上传': 'Usage statistics are not uploaded',
     '用量统计读取本机磁盘上的日志，': 'Usage statistics read logs on the local disk. ',
-    '。可选的提示词优化与模型测试会向你配置的 API 发送所输入的内容；只有主动运行时才会请求。共内置': '. Optional prompt editing and model tests send entered content to your configured API only when you start them. Built-in adapters: ',
     /* ---- 概览 KPI 与卡片 ---- */
     '总 Token 消耗': 'Total tokens',
     '日均消耗': 'Daily average',
@@ -221,39 +220,6 @@
     '卡顿': 'Lagging',
     '取消': 'Cancel',
     '退出程序': 'Quit',
-    /* ---- 提示词优化 ---- */
-    '提示词优化工作区': 'Prompt optimization workspace',
-    '根据需求选择清晰润色或专业结构，输出可直接使用的提示词。':
-      'Choose clarity editing or professional structure to produce a ready-to-use prompt.',
-    '提示词优化方式': 'Optimization mode',
-    '清晰润色': 'Clarity editing',
-    '专业结构': 'Professional structure',
-    '在不改变原意的前提下，改善措辞、语序与逻辑衔接':
-      'Improve wording and logic while preserving intent',
-    '补充角色、目标、内容范围、约束与输出要求':
-      'Add role, goal, scope, constraints and output requirements',
-    '原始提示词': 'Original prompt',
-    '粘贴需要改写的内容。': 'Paste the prompt to rewrite.',
-    '填入示例': 'Use example',
-    '请先配置 AI 后开始优化': 'Configure AI before optimizing',
-    '将按当前选择的优化方式处理': 'The selected optimization mode will be applied',
-    '开始优化': 'Optimize',
-    '优化提示词': 'Optimize prompt',
-    '优化中…': 'Optimizing…',
-    '正在优化': 'Optimizing',
-    '已经收到的部分结果': 'Partial result received',
-    '当前优化结果': 'Current result',
-    '结果将显示在当前选择的优化方式下。':
-      'The result follows the selected optimization mode.',
-    '模型正在思考…': 'Model is reasoning…',
-    '正在连接模型…': 'Connecting to model…',
-    '实时思考过程': 'Live reasoning',
-    '思考过程': 'Reasoning',
-    '公开回答': 'Response',
-    '复制优化结果': 'Copy result',
-    '优化依据': 'Why this result',
-    '本次应用的原则': 'Principles applied',
-    '专业结构参考（OpenAI / Anthropic）': 'Professional structure references (OpenAI / Anthropic)',
     '查看': 'View',
     '收起': 'Collapse',
     '展开': 'Expand',
@@ -315,57 +281,12 @@
     '未配置': 'Not configured',
     '尚未连接 AI': 'No AI connected yet',
 
-    /* ---- AI 检测 ---- */
-    '连接模型': 'Connect model',
-    '请求不调用工具、不联网；API 地址只用于发送本次测试。':
-      'No tools or network access are used; the endpoint only receives this test.',
-    '请求不调用工具、不联网；检测不设置应用侧 token 上限，让模型充分发挥。':
-      'No tools or browsing. No app-side token cap is applied, so the model can use its full capability.',
-    '可以直接开始检测；检测过程中会实时展示模型的思考过程。':
-      'Start the test directly; the model reasoning stream is shown live.',
-    '可以直接开始检测；点「快速自检」只做一次约 1 秒的连通性确认。':
-      'Start the test directly, or run a quick connection check first.',
-    '快速自检': 'Quick check',
-    '一键测试三题（并发）': 'Run all three (parallel)',
-    '逻辑题一': 'Logic test 1',
-    '逻辑题二': 'Logic test 2',
-    'SVG 创作': 'SVG creation',
-    '标准答案 21': 'Expected answer 21',
-    '标准答案 20': 'Expected answer 20',
-    '生成并渲染动画': 'Generate and render animation',
-    '未检测': 'Not tested',
-    '未生成': 'Not generated',
-    '极端抽取条件下的充分性判断': 'Sufficiency under extreme sampling',
-    '条件变化下的答案稳定性判断': 'Answer stability under changed conditions',
-    '鹈鹕骑自行车 · SVG 2D 动画': 'Pelican riding a bicycle · SVG 2D animation',
-    '开始检测': 'Run test',
-    '开始生成': 'Generate',
-    '复制 HTML': 'Copy HTML',
-    '模型公开回答': 'Model response',
-    '判定说明': 'Decision',
-    '结果说明': 'Result',
-    '等待模型回答': 'Waiting for the model',
-    '生成完成后显示模型返回内容': 'Model output appears here once generated',
-    '生成完成后显示渲染判定': 'Render verification appears here once generated',
-    '检测完成后显示判定依据': 'Decision rationale appears here once the test completes',
-    '等待开始检测': 'Waiting to start',
-    '等待开始生成': 'Waiting to start',
-    '糖果数量统计': 'Candy counts',
-    '形状 \\ 口味': 'Shape \\ Flavor',
-    '苹果味': 'Apple',
-    '桃子味': 'Peach',
-    '西瓜味': 'Watermelon',
-    '圆形': 'Round',
-    '五角星形': 'Star',
-    '满足条件': 'Condition',
     '预览': 'Preview',
-    '固定画布': 'Fixed canvas',
     '思考强度': 'Reasoning effort',
     '自动': 'Auto',
     '低': 'Low',
     '中': 'Medium',
     '最高': 'Highest',
-    '仅本次检测使用': 'Used for this test only',
 
     /* ---- 设置 ---- */
     '运行与界面偏好': 'Runtime and interface preferences',
@@ -388,15 +309,6 @@
     '功能开关': 'Feature toggles',
     '关闭后左侧导航栏不再显示对应入口':
       'Hidden entries disappear from the sidebar navigation',
-    'AI 提示词优化': 'AI Prompt Lab',
-    '关闭后隐藏「提示词优化」工作区（已保存的配置保留）':
-      'Hides the Prompt Lab workspace (saved profiles are kept)',
-    'AI 智商检测': 'AI Benchmark',
-    '关闭后隐藏「AI 智商检测」题板与检测入口':
-      'Hides the AI Benchmark panel and its entry',
-    '提示词优化': 'Prompt Lab',
-    '可选：改写时是否让模型先思考':
-      'Optional: let the model reason before rewriting',
     '自定义日志目录': 'Custom log directories',
     '添加 OpenAI / Anthropic 兼容 usage 日志':
       'Add OpenAI / Anthropic-compatible usage logs',
@@ -448,6 +360,7 @@
     '水墨': 'Ink wash',
     '跟随系统': 'System',
     '跟随主题': 'Follow theme',
+    '微软雅黑 + Consolas': 'YaHei + Consolas',
     '系统无衬线': 'System sans',
     '人文无衬线': 'Humanist sans',
     '中文衬线': 'Chinese serif',
@@ -618,12 +531,6 @@
      顺序敏感：更具体的规则必须排在更宽泛的规则前面，否则
      "1,234 次调用" 会先被 "^([\d,]+) 次$" 之外的规则截走。 */
   const RULES = [
-    /* 智商检测题干：题目正文与「满足条件」脚注现在是可翻译的普通文本节点
-       （以前关在 <pre> 里被翻译层跳过），所以在这里给出整句英文。 */
-    [/^题 ([12])：(.+)$/,
-      (m) => `Problem ${m[1]}: A black bag holds candies in three flavors, and each flavor comes in two shapes (round and star, distinguishable by touch). The candies of each flavor and shape are counted in the table below. A participant must decide, before the game starts, how many candies to draw. What is the smallest number of candies to draw that guarantees holding apple and peach candies of different shapes?`],
-    [/^同时手中有圆形苹果味匹配五角星桃子味糖果，或者有圆形桃子味匹配五角星苹果味糖果都满足要求。$/,
-      () => 'Either a round apple candy together with a star peach candy, or a round peach candy together with a star apple candy, satisfies the requirement.'],
     [/^匹配「(.+?)」共 ([\d,]+)\+? 条记录$/, (m) => `Matching “${m[1]}” · ${m[2]} records`],
     [/^共 ([\d,]+)\+? 条记录$/, (m) => `Total ${m[1]} records`],
     [/^第 ([\d,]+) \/ ([\d,]+) 页$/, (m) => `Page ${m[1]} of ${m[2]}`],

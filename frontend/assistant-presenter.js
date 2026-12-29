@@ -52,7 +52,7 @@
   function overview(c){
     const snapshot=c.localSnapshot,cur=snapshot?.current,filters=c.analysisContext||{};
     const scope=Object.entries(filters).filter(([key,value])=>['tool','model','project','q'].includes(key)&&value).map(([key,value])=>`<span class="aa-scope-chip" title="${esc(value)}">${esc(key==='project'?value.split(/[\\/]/).filter(Boolean).pop():value)}</span>`).join('');
-    return `<div class="aa-scope-bar"><div class="aa-scope-controls"><span class="aa-scope-label">${c.t('分析范围','Scope')}</span>${c.rangeSelect()}${scope}</div><div class="aa-scope-actions"><details class="aa-scope-details"><summary>${c.t('数据概况','Usage summary')}</summary><div class="aa-scope-popover"><div class="aa-scope-facts"><span>${c.t('已记录费用','Recorded cost')}<b>${cur?money(cur.cost):'—'}</b></span><span>${c.t('调用','Calls')}<b>${cur?fmt(cur.requests):'—'}</b></span><span>Token<b>${cur?short(cur.tokens):'—'}</b></span><span>${c.t('缓存命中','Cache hit')}<b>${cur ? window.TLUsage.cacheLabel(cur, c.english) : '—'}</b></span></div><p>${cur?esc(costNote(cur,c)):c.t('正在读取本机统计…','Loading local statistics…')}</p></div></details>${c.btn('diagnose',c.t('分析用量','Analyze usage'),'btn btn-ghost btn-xs',c.busy?'disabled':'')}</div></div>`;
+    return `<div class="aa-scope-bar"><div class="aa-scope-controls"><span class="aa-scope-label">${c.t('分析范围','Scope')}</span>${c.rangeSelect()}${scope}</div><div class="aa-scope-actions"><details class="aa-scope-details"><summary>${c.t('数据概况','Usage summary')}</summary><div class="aa-scope-popover"><div class="aa-scope-facts"><span>${c.t('已记录费用','Recorded cost')}<b>${cur?money(cur.cost):'—'}</b></span><span>${c.t('调用','Calls')}<b>${cur?fmt(cur.requests):'—'}</b></span><span>Token<b>${cur?short(cur.tokens):'—'}</b></span><span>${c.t('缓存命中','Cache hit')}<b>${cur ? window.TLUsage.cacheLabel(cur, c.english) : '—'}</b></span></div><p>${cur?esc(costNote(cur,c)):c.t('正在读取本机统计…','Loading local statistics…')}</p></div></details>${c.connection?c.btn('diagnose',c.t('AI 分析用量','Analyze with AI'),'btn btn-primary btn-xs',c.busy?'disabled':''):c.btn('reload-snapshot',c.t('刷新摘要','Refresh summary'),'btn btn-ghost btn-xs')}</div></div>`;
   }
   const copyIcon='<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="2"/><path d="M12 7V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h3"/></svg>';
   function message(item,index,c){
@@ -62,11 +62,67 @@
     return `<article class="aa-message assistant" data-message-id="${key}"><div class="aa-answer"><div class="aa-answer-label"><span class="aa-answer-mark" aria-hidden="true">✦</span>TokenLens<span>${esc(item.model||c.connection?.model||'AI')}</span></div><div class="aa-message-body" data-message-body="${key}">${content}</div>${!item.pending?answerMeta(item,c):''}${item.error?`<p class="aa-message-error">${esc(item.error)}</p>`:''}<div class="aa-message-actions" ${item.pending?'hidden':''}>${c.btn('copy-message',copyIcon+c.t('复制','Copy'),'aa-text-button',`data-message="${key}" aria-label="${c.t('复制回答','Copy answer')}"`)}${c.btn('retry-chat','↻ '+c.t('重新生成','Regenerate'),'aa-text-button',`data-message="${key}" ${c.busy?'disabled':''}`)}</div></div></article>`;
   }
   function composer(c){
-    return `<div class="aa-composer-dock"><form class="aa-composer" id="aaChatForm"><textarea id="aaChatInput" rows="1" maxlength="20000" placeholder="${c.t('询问 TokenLens，例如：最近哪个项目花费最多？','Ask TokenLens, for example: Which project costs the most?')}" aria-label="${c.t('询问 AI','Ask AI')}">${esc(c.draft)}</textarea><div class="aa-composer-bottom"><span>${c.t('本机聚合统计 · Enter 发送 · Shift + Enter 换行','Local usage summaries · Enter to send · Shift + Enter for a new line')}</span>${c.busy?c.btn('stop',`<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1"/></svg>`,'aa-send aa-send-stop',`data-aa-lane="chat" aria-label="${c.t('停止分析','Stop analysis')}" title="${c.t('停止分析','Stop analysis')}"`):`<button class="aa-send" type="submit" aria-label="${c.t('发送问题','Send question')}" title="${c.t('发送问题','Send question')}" ${!c.connection?'disabled':''}><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 15V5m-4 4 4-4 4 4"/></svg></button>`}</div></form><p class="aa-composer-note">${c.t('回答基于所选范围的记录。聚合统计与对话会发送至所选模型。','Answers use the selected records. Usage summaries and this conversation are sent to the selected model.')}</p></div>`;
+    return `<div class="aa-composer-dock"><form class="aa-composer" id="aaChatForm"><textarea id="aaChatInput" rows="1" maxlength="20000" placeholder="${c.t('询问 TokenLens，例如：最近哪个项目花费最多？','Ask TokenLens, for example: Which project costs the most?')}" aria-label="${c.t('询问 AI','Ask AI')}">${esc(c.draft)}</textarea><div class="aa-composer-bottom"><span>${c.t('本机聚合统计 · Enter 发送 · Shift + Enter 换行','Local usage summaries · Enter to send · Shift + Enter for a new line')}</span>${c.busy?c.btn('stop',`<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10" rx="1"/></svg>`,'aa-send aa-send-stop',`data-aa-lane="chat" aria-label="${c.t('停止分析','Stop analysis')}" title="${c.t('停止分析','Stop analysis')}"`):!c.connection?c.btn('configure',c.t('设置模型','Set up model'),'btn btn-ghost btn-xs'):`<button class="aa-send" type="submit"  aria-label="${c.t('发送问题','Send question')}" title="${c.t('发送问题','Send question')}" ><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 15V5m-4 4 4-4 4 4"/></svg></button>`}</div></form><p class="aa-composer-note">${c.connection?c.t('发送时，所选范围的统计摘要与当前对话将交给所选模型。','Sending shares the selected usage summary and conversation with your model.'):c.t('速览在本机计算。连接模型后才可提问，草稿会保留。','This review runs locally. Connect a model to ask your question. Your draft will be kept.')}</p></div>`;
   }
-  function chat(c){
-    const prompts=[c.t('有哪些可以节省费用的地方？','Where can I reduce costs?'),c.t('最近费用为什么增加？','Why did my costs increase?'),c.t('哪个项目最值得优化？','Which project should I optimize first?')];
-    return `<div class="aa-chat-log" id="aaConversation" tabindex="0" role="log" aria-live="off" aria-label="${c.t('对话记录','Conversation')}" aria-busy="${!!c.busy}"><div class="aa-chat-column">${c.chat.length?`<div class="aa-conversation-tools">${c.btn('clear-chat',c.t('新对话','New conversation'),'aa-text-button',c.busy?'disabled':'')}</div>${c.chat.map((item,index)=>message(item,index,c)).join('')}`:`<div class="aa-chat-empty"><div class="aa-empty-mark" aria-hidden="true">✦</div><h3>${c.t('今天想了解什么？','What would you like to know?')}</h3><p>${c.t('从你的 AI 用量中找原因，也找更好的用法。','Understand your AI usage and find better ways to work.')}</p><div class="aa-prompts">${prompts.map(question=>c.btn('suggest',esc(question)+'<span aria-hidden="true">↗</span>','aa-prompt',`data-question="${esc(question)}"`)).join('')}</div></div>`}</div></div>`;
+  // All figures and drill-downs here come from the same local evidence snapshot.
+  function localReview(c) {
+    const {t,btn}=c, s=c.localSnapshot, cur=s?.current;
+    if(!cur) return `<div class="aa-no-rows">${c.status?.error
+      ? btn('reload-snapshot',t('重新读取本地统计','Retry local analysis'),'btn btn-ghost')
+      : t('正在汇总本机记录…','Reading local usage…')}</div>`;
+    const link=(label,filter,cls='aa-data-link')=>btn('drill',label,cls,`data-filter="${esc(JSON.stringify(filter))}"`);
+    if(!cur.records) return `<section class="aa-no-rows">
+      <h3>${t('此范围暂无用量记录','No usage in this range')}</h3>
+      <p>${t('试试更长的时间范围，或查看本机日志采集状态。','Try a wider range or inspect local sources.')}</p>
+      ${btn('signal-action',t('查看数据源','View sources'),'btn btn-ghost','data-target="sources"')}</section>`;
+    const volume=v=>c.english?short(v):v>=1e8?fmt(v/1e8)+'亿':v>=1e4?fmt(v/1e4)+'万':fmt(v);
+    const cash=v=>window.TLMoney.format(v,{precision:Math.abs(v)>0&&Math.abs(v)<.01?6:2});
+    const actual=s.cost_breakdown.find(row=>row.kind==='actual')?.records;
+    const estimated=s.cost_breakdown.find(row=>row.kind==='estimated')?.records;
+    const label=estimated&&!actual?t('估算费用','Estimated cost'):t('已计价合计','Known cost');
+    const pending=cur.unknown_records;
+    const hasKnown=cur.records>pending;
+    const fee=hasKnown?cash(cur.cost):'—';
+    const rows=(s.daily||[]).filter(d=>d.current.records);
+    const metric=cur.cost>0?'cost':'tokens';
+    const peak=rows.reduce((best,d)=>!best||d.current[metric]>best.current[metric]?d:best,null);
+    const display=d=>metric==='cost'?cash(d.cost):short(d.tokens)+' Token';
+    const basename=path=>String(path||'').split(/[\\/]/).filter(Boolean).pop()||t('未标注','Unassigned');
+    const top=(s.groups?.project||[]).filter(x=>x.metrics.current.records)
+      .sort((a,b)=>b.metrics.current[metric]-a.metrics.current[metric])[0];
+    const session=s.sessions?.find(item=>item.session&&item.metrics.records);
+    const fact=(title,text,detail)=>`<span class="aa-fact-label">${esc(title)}</span><b>${esc(text)}</b><small>${esc(detail)} ↗</small>`;
+    const items=[];
+    if(peak)items.push(link(fact(metric==='cost'?t('费用峰值日','Peak cost day'):t('用量峰值日','Peak usage day'),display(peak.current),peak.day),peak.filter));
+    if(top)items.push(link(fact(metric==='cost'?t('费用最高的项目','Top project by cost'):t('用量最高的项目','Top project by usage'),display(top.metrics.current),basename(top.name)),top.filter));
+    if(session)items.push(link(fact(t('重点会话','Session to review'),display(session.metrics),basename(session.project)+' · '+session.tool),session.filter));
+    const compare=(s.previous?.records&&cur.cost_complete&&s.previous.cost_complete)
+      ? t('较上期 ','vs prior ')+(cur.cost<s.previous.cost?'−':'+')+cash(Math.abs(cur.cost-s.previous.cost))
+      : t('暂无可比的完整上期费用','No comparable prior cost');
+    const note=pending?t(`${fmt(pending)} 条未计价`,`${fmt(pending)} unpriced`)
+        : t('已入账记录均已计价','All recorded usage priced');
+    const description=t('实付 ','Actual ')+(actual?cash(cur.actual_cost):'—')+'  ·  '+t('估算 ','Estimated ')+(estimated?cash(cur.estimated_cost):'—');
+    const prompts=[t('哪些项目最值得优化？','Which projects need attention?'),t('帮我分析缓存利用率','Review my cache efficiency'),t('解释费用变化的原因','Explain cost changes')];
+    return `<div class="aa-local">
+      <section class="aa-ledger">
+        <header><div class="aa-local-title"><i class="ico i-spark"></i>${t('本地用量速览','Local usage review')}</div>
+          ${btn('copy-local',t('复制摘要','Copy summary'),'aa-text-button')}</header>
+        <div class="aa-totals">
+          <div><span>${label}</span><strong>${fee}</strong><small>${esc(description)}</small></div>
+          <div><span>${t('总用量','Total tokens')}</span><strong>${volume(cur.tokens)}</strong><small>${fmt(cur.requests)} ${t('次调用','calls')}</small></div>
+          <div><span>${t('输入缓存命中率','Input cache hit')}</span><strong>${window.TLUsage.cacheLabel(cur,c.english)}</strong><small>${t('缓存读取 ','Cache reads ')}${volume(cur.cache_read)}</small></div>
+        </div>
+        <footer><span>${esc(compare)}</span>${link(esc(note)+' ↗',s.evidence[0].filter,'aa-text-button'+(pending?' aa-pending':''))}</footer>
+      </section>
+      <div class="aa-inspect">${items.join('')}</div>
+      <div class="aa-questions">${prompts.map(q=>btn('suggest',esc(q)+' ↗','aa-prompt',`data-question="${esc(q)}"`)).join('')}</div>
+    </div>`;
+  }
+
+  function chat(c) {
+    const history=`<div class="aa-conversation-tools">${c.btn('clear-chat',c.t('新对话','New conversation'),'aa-text-button',c.busy?'disabled':'')}</div>`;
+    const content=c.chat.length?history+c.chat.map((item,i)=>message(item,i,c)).join(''):localReview(c);
+    return `<div class="aa-chat-log" id="aaConversation" tabindex="0" role="log" aria-live="off" aria-label="${c.t('对话记录','Conversation')}" aria-busy="${!!c.busy}"><div class="aa-chat-column">${content}</div></div>`;
   }
   function workspace(c){return `<section class="aa-chat-workspace">${overview(c)}${chat(c)}${composer(c)}<div class="aa-global-status ${c.status?.error?'error':''}" id="aaGlobalStatus" role="status" aria-live="polite">${c.status?.error?esc(c.status.text):''}</div></section>`;}
   function pricePreview(result,c){

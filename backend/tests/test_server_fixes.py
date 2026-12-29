@@ -4,6 +4,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+from contextlib import ExitStack, closing
+from unittest.mock import patch
 import sys
 import tempfile
 import threading
@@ -28,8 +30,7 @@ def _tmp():
 
 class LegacyPriceStartupTests(unittest.TestCase):
     def test_corrupt_legacy_price_file_does_not_block_startup(self):
-        with _tmp() as work:
-            os.environ["TOKENLENS_HOME"] = work
+        with _tmp() as work, patch.dict(os.environ, TOKENLENS_HOME=work):
             with open(os.path.join(work, "custom_prices.json"), "w", encoding="utf-8") as fh:
                 fh.write("{not valid json")
             app = App(Config(os.path.join(work, "config.json")))
@@ -37,6 +38,9 @@ class LegacyPriceStartupTests(unittest.TestCase):
                 marker = app.store.query_one(
                     "SELECT value FROM schema_meta WHERE key='legacy_custom_prices_migrated'")
             finally:
+                app.stop_event.set()
+                app._auto_scan_thread.join(timeout=6)
+                app.assistant.close()
                 app.backup.close()
                 app.store.close()
         self.assertEqual(marker.get("value"), "1")
@@ -95,11 +99,10 @@ class ReportAggregatorTests(unittest.TestCase):
                                             input=tokens)], note="", fingerprint=name)
 
     def test_budget_override_uses_unprojected_totals(self):
-        with _tmp() as work:
-            os.environ["TOKENLENS_HOME"] = work
+        with _tmp() as work, patch.dict(os.environ, TOKENLENS_HOME=work), ExitStack() as resources:
             cfg = Config(os.path.join(work, "config.json"))
             cfg.data["budget_tokens"] = 1_000_000_000
-            store = Store(os.path.join(work, "index.db"))
+            store = resources.enter_context(closing(Store(os.path.join(work, "index.db"))))
             self._seed(store, cfg)
             today = dt.date.today()
             month_total = __import__("tokenlens.aggregator", fromlist=["Aggregator"]) \
@@ -111,10 +114,9 @@ class ReportAggregatorTests(unittest.TestCase):
         self.assertGreater(used, 1_000)
 
     def test_range_all_with_to_gets_a_bounded_label(self):
-        with _tmp() as work:
-            os.environ["TOKENLENS_HOME"] = work
+        with _tmp() as work, patch.dict(os.environ, TOKENLENS_HOME=work), ExitStack() as resources:
             cfg = Config(os.path.join(work, "config.json"))
-            store = Store(os.path.join(work, "index.db"))
+            store = resources.enter_context(closing(Store(os.path.join(work, "index.db"))))
             Finance(store, cfg)
             ts = now_ts()
             store.replace_file("/a.jsonl", "codex", 1, ts,
@@ -148,17 +150,15 @@ class ResetRaceTests(unittest.TestCase):
             return False
 
     def test_cancels_running_scan_then_resets(self):
-        with _tmp() as work:
-            os.environ["TOKENLENS_HOME"] = work
-            store = Store(os.path.join(work, "index.db"))
+        with _tmp() as work, patch.dict(os.environ, TOKENLENS_HOME=work), ExitStack() as resources:
+            store = resources.enter_context(closing(Store(os.path.join(work, "index.db"))))
             scanner = self.FakeScanner(stop=True)
             App.reset_index(SimpleNamespace(scanner=scanner, store=store))
         self.assertTrue(scanner.cancelled)
 
     def test_refuses_when_scan_cannot_stop(self):
-        with _tmp() as work:
-            os.environ["TOKENLENS_HOME"] = work
-            store = Store(os.path.join(work, "index.db"))
+        with _tmp() as work, patch.dict(os.environ, TOKENLENS_HOME=work), ExitStack() as resources:
+            store = resources.enter_context(closing(Store(os.path.join(work, "index.db"))))
             scanner = self.FakeScanner(stop=False)
             with self.assertRaises(RequestError):
                 App.reset_index(SimpleNamespace(scanner=scanner, store=store))

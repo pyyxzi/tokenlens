@@ -4,39 +4,47 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TokenLens</title>
-<link rel="icon" type="image/png" sizes="32x32" href="./icon32.png?v=1.2.6">
-<link rel="icon" type="image/png" sizes="256x256" href="./icon256.png?v=1.2.6">
-<link rel="apple-touch-icon" href="./icon256.png?v=1.2.6">
-<link rel="stylesheet" href="./app.css?v=1.2.6">
-<link rel="stylesheet" href="./manage.css?v=1.2.6">
-<link rel="stylesheet" href="./responsive.css?v=1.2.6">
-<link rel="stylesheet" href="./connection.css?v=1.2.6">
-<link rel="stylesheet" href="./assistant.css?v=1.2.6">
-<link rel="stylesheet" href="./ai-settings.css?v=1.2.6">
-<link rel="stylesheet" href="./context.css?v=1.2.6">
-<link rel="stylesheet" href="./sources.css?v=1.2.6">
-<link rel="stylesheet" href="./workbench.css?v=1.2.6">
+<link rel="icon" type="image/png" sizes="32x32" href="./icon32.png?v=1.5.0">
+<link rel="icon" type="image/png" sizes="256x256" href="./icon256.png?v=1.5.0">
+<link rel="apple-touch-icon" href="./icon256.png?v=1.5.0">
+<link rel="stylesheet" href="./app.css?v=1.5.0">
+<link rel="stylesheet" href="./manage.css?v=1.5.0">
+<link rel="stylesheet" href="./responsive.css?v=1.5.0">
+<link rel="stylesheet" href="./connection.css?v=1.5.0">
+<link rel="stylesheet" href="./assistant.css?v=1.5.0">
+<link rel="stylesheet" href="./ai-settings.css?v=1.5.0">
+<link rel="stylesheet" href="./context.css?v=1.5.0">
+<link rel="stylesheet" href="./sources.css?v=1.5.0">
+<link rel="stylesheet" href="./workbench.css?v=1.5.0">
+<link rel="stylesheet" href="./assistant-panels.css?v=1.5.0">
+<link rel="stylesheet" href="./studio.css?v=1.5.0">
 </head>
 <body>
-<div class="aurora">
-  <span class="scrim"></span>
-</div>
+<div class="aurora" aria-hidden="true"><span class="scrim"></span></div>
 <div class="app" id="app">
   <aside class="sidebar" aria-label="主导航">
+    <div class="brand-row">
+      <img src="./icon256.png?v=1.5.0" alt="" width="25" height="25">
+      <strong>TokenLens</strong>
+      <button type="button" id="railToggle" class="icon-btn" aria-controls="nav"><i class="ico i-panel"></i></button>
+    </div>
+    <button type="button" id="quickOpen" class="quick-trigger" data-no-translate aria-haspopup="dialog"><i class="ico i-command"></i><span>快速操作</span><kbd>Ctrl K</kbd></button>
     <nav class="nav" id="nav" aria-label="页面">
+      <div class="nav-label" data-no-translate>工作区</div>
       <a data-view="overview" class="active"><i class="ico i-grid"></i><span>总览</span></a>
       <a data-view="insights"><i class="ico i-spark"></i><span>洞察</span></a>
+      <div class="nav-label" data-no-translate>用量分析</div>
       <a data-view="tools"><i class="ico i-cube"></i><span>按工具</span></a>
       <a data-view="models"><i class="ico i-chip"></i><span>按模型</span></a>
       <a data-view="projects"><i class="ico i-folder"></i><span>按项目</span></a>
       <a data-view="sessions"><i class="ico i-chat"></i><span>按会话</span></a>
+      <div class="nav-label" data-no-translate>数据管理</div>
       <a data-view="sources"><i class="ico i-radar"></i><span>数据源</span></a>
       <a data-view="records"><i class="ico i-list"></i><span>明细流水</span></a>
       <a data-view="manage"><i class="ico i-folder"></i><span>成本管理</span></a>
       
+      <div class="nav-label" data-no-translate>偏好与助手</div>
       <a data-view="assistant"><i class="ico i-spark"></i><span>AI 助手</span></a>
-      <a data-view="prompt"><i class="ico i-wand"></i><span>提示词优化</span></a>
-      <a data-view="ai-test"><i class="ico i-radar"></i><span>AI 智商检测</span></a>
       
       <a data-view="settings"><i class="ico i-gear"></i><span>设置</span></a>
     </nav>
@@ -47,30 +55,30 @@
       <div class="progress-wrap" id="progressWrap"><div class="progress-bar" id="progressBar"></div></div>
       <button class="btn btn-ghost btn-block" id="rescanBtn"><i class="ico i-refresh"></i>重新扫描</button>
       <button class="btn btn-ghost btn-block" id="cancelScanBtn" hidden><i class="ico i-close"></i>取消扫描</button>
+      <div class="utilities">
       <button class="btn btn-ghost btn-block" id="themeBtn"><i class="ico i-moon"></i><span id="themeLabel">切换亮色</span></button>
       <button class="btn btn-ghost btn-block" id="aboutBtn"><i class="ico i-info"></i>关于</button>
       <button class="btn btn-ghost btn-block" id="diagnosticsBtn"><i class="ico i-list"></i>导出诊断</button>
+      <button class="btn btn-ghost btn-block" id="keysBtn"><i class="ico i-keys"></i></button>
+      </div>
     </div>
   </aside>
   <main class="main">
     <button class="nav-scrim" id="navScrim" aria-label="关闭导航"></button>
     <header class="topbar">
-      <button class="btn btn-ghost nav-toggle" id="navToggle" aria-label="打开导航" aria-controls="nav" aria-expanded="false">☰</button>
+      <button class="btn btn-ghost nav-toggle" id="navToggle" aria-label="打开导航" aria-controls="nav" aria-expanded="false"><i class="ico i-panel"></i></button>
       <div class="tb-left">
-        <span class="brand-mark" role="img" aria-label="TokenLens">
-          <img src="./icon256.png?v=1.2.6" alt="" width="38" height="38">
-        </span>
         <div class="tb-titles">
           <p id="viewKicker" class="view-kicker"></p>
           <h2 id="viewTitle">总览</h2>
-          <p id="viewSub">全部编程工具与 AI 助手的 token 消耗</p>
+          <p id="viewSub">AI 编程工具与助手的用量和费用</p>
         </div>
       </div>
       <div class="tb-right">
         <div class="search" id="searchBox">
           <i class="ico i-search"></i>
           <input id="searchInput" placeholder="搜索模型 / 项目 / 会话…" autocomplete="off" spellcheck="false">
-          <kbd>/</kbd>
+          <button type="button" id="searchClear" aria-label="清除搜索"><i class="ico i-close"></i></button><kbd>/</kbd>
         </div>
         <div class="segmented" id="rangeSeg">
           <button data-range="today">今天</button>
@@ -123,7 +131,6 @@
       <section class="view active" data-view="overview">
         <div id="overviewStatus" data-no-translate></div>
         <div class="kpis" id="kpis"></div>
-        <div class="card span-3 weekly-digest" id="weeklyDigest" hidden></div>
         <div class="card span-3 intraday-card" id="intradayCard" hidden>
           <div class="card-head">
             <div>
@@ -139,27 +146,32 @@
           <div class="intraday-stats" id="intradayStats"></div>
         </div>
         <div class="grid">
-          <div class="card span-2">
+          <div class="card span-2 trend-card">
             <div class="card-head">
               <div>
                 <h3>用量趋势</h3>
                 <p id="trendSub">按天统计的 token 消耗</p>
               </div>
+              <div class="chart-actions">
               <div class="segmented sm" id="trendSeg">
                 <button data-metric="total" class="active">总量</button>
                 <button data-metric="io">输入 / 输出</button>
                 <button data-metric="cache">缓存读写</button>
                 <button data-metric="cost">成本</button>
               </div>
+              <button type="button" class="icon-btn" id="chartType" aria-pressed="false"><i class="ico i-bars"></i></button>
+              </div>
             </div>
             <div class="chart-box" id="trendChart"></div>
+            <div id="trendLegend" data-no-translate></div>
           </div>
-          <div class="card">
-            <div class="card-head"><div><h3>工具占比</h3><p>token 消耗分布</p></div></div>
+          <div class="card mix-card">
+            <div class="card-head"><div><h3>工具占比</h3></div><button class="text-link" type="button" id="seeTools" data-no-translate></button></div>
             <div class="chart-box center" id="donutChart"></div>
             <div class="legend" id="donutLegend"></div>
           </div>
-          <div class="card span-3">
+          <div class="period-review span-3" id="periodReview" data-no-translate hidden></div>
+          <div class="card span-3 heat-card">
             <div class="card-head">
               <div><h3>活跃热力图</h3><p id="heatSub">近一年每日用量强度</p></div>
               <div class="heat-legend">
@@ -287,52 +299,6 @@
           <div class="pager" id="pager"></div>
         </div>
       </section>
-      <section class="view" data-view="prompt">
-        <div class="pl-studio">
-          <header class="pl-hero">
-            <div>
-              <p class="pl-kicker">PROMPT ENHANCER</p>
-              <h3>提示词优化工作区</h3>
-              <p>根据需求选择清晰润色或专业结构，输出可直接使用的提示词。</p>
-            </div>
-            <div class="pl-connection">
-              <span class="badge b-missing" id="plBadge">未配置</span>
-              <span id="plSub">尚未连接 AI</span>
-              <button class="btn btn-ghost" id="plHistoryBtn"><i class="ico i-clock"></i>历史记录</button>
-              <button class="btn btn-primary pl-run" id="plRunBtn" disabled><i class="ico i-spark"></i>优化提示词</button>
-            </div>
-          </header>
-          <div class="notice" id="plPrivacy" style="display:none">
-            <i class="ico i-shield"></i>
-            <span>API Key 仅保存在本机并由 Windows DPAPI 加密。提交优化时，提示词只会发送到你配置的 AI 服务。</span>
-          </div>
-          <div class="pl-mode-switch" id="plMode" aria-label="提示词优化方式">
-            <button class="active" data-prompt-mode="polish" type="button">
-              <span class="pl-mode-mark">01</span>
-              <span><b>清晰润色</b><small>在不改变原意的前提下，改善措辞、语序与逻辑衔接</small></span>
-            </button>
-            <button data-prompt-mode="structured" type="button">
-              <span class="pl-mode-mark">02</span>
-              <span><b>专业结构</b><small>补充角色、目标、内容范围、约束与输出要求</small></span>
-            </button>
-          </div>
-          <div class="pl-split">
-            <div class="card pl-pane pl-composer">
-          <div class="card-head">
-                <div><h3>原始提示词</h3><p>粘贴需要改写的内容。</p></div>
-                <span class="pl-count"><b id="plCount">0</b> 字</span>
-              </div>
-              <textarea class="pl-textarea" id="plInput"
-                placeholder="例如：帮我写一个爬虫"></textarea>
-              <div class="pl-pane-foot">
-                <button class="btn btn-ghost" id="plSampleBtn">填入示例</button>
-                <span class="pl-tip" id="plRunTip">请先配置 AI 后开始优化</span>
-              </div>
-            </div>
-            <div class="card pl-pane pl-result-zone" id="plOutput"></div>
-          </div>
-        </div>
-      </section>
       <section class="view" data-view="assistant">
         <div class="aa-shell" id="aaRoot" data-no-translate>
           <header class="card aa-hero">
@@ -348,36 +314,22 @@
           <p class="aa-privacy">聚合统计和当前对话会发送到所选 AI 服务，API Key 保存在本机。</p>
         </div>
       </section>
-      <section class="view" data-view="ai-test">
-        <div class="iq-studio">
-          <div class="card iq-config">
-            <div class="iq-selection-top">
-              <div class="iq-current"><span class="iq-connection-label">检测模型</span><h3 id="iqCurrentModel" data-no-translate>尚未选择模型</h3><p id="iqCurrentSource" data-no-translate>从 CC Switch 选择，或配置其他连接</p></div>
-              <div class="iq-connection-buttons"><button class="btn btn-primary" id="iqCCOpen" type="button">选择模型</button><button class="btn btn-ghost" id="iqManualOpen" type="button">其他连接</button></div>
-            </div>
-            <div class="iq-actions iq-compact-actions"><label class="iq-thinking-control"><span>思考强度</span><select class="input sm" id="iqThinking"><option value="auto">自动</option><option value="low">低</option><option value="medium">中</option><option value="high" selected>最高</option></select></label><button class="btn btn-ghost" id="iqAvailabilityBtn" type="button"><i class="ico i-radar"></i>自检</button><button class="btn btn-primary" id="iqRunAllBtn" type="button"><i class="ico i-radar"></i>检测全部</button><span class="pl-tip" id="iqTip">选择模型后即可开始检测</span></div>
-          </div>
-          <p class="iq-thinking-note" id="iqThinkingNote" role="status">正在读取模型思考参数…</p>
-          <nav class="iq-tabs" id="iqTabs" aria-label="检测项目">
-            <button data-iq-tab="q1" class="active"><span class="iq-tab-num">01</span><span><b>逻辑题一</b><small>标准答案 21</small></span><em class="iq-tab-state">未检测</em></button>
-            <button data-iq-tab="q2"><span class="iq-tab-num">02</span><span><b>逻辑题二</b><small>标准答案 20</small></span><em class="iq-tab-state">未检测</em></button>
-            <button data-iq-tab="pelican"><span class="iq-tab-num">03</span><span><b>SVG 创作</b><small>生成并渲染动画</small></span><em class="iq-tab-state">未生成</em></button>
-          </nav>
-          <div class="iq-panel active" data-iq-panel="q1"><article class="card iq-question" id="iqQ1"><div class="iq-qhead"><div><span>逻辑题一</span><h3>极端抽取条件下的充分性判断</h3></div><b class="iq-verdict">未检测</b></div><div class="iq-activity idle" id="iqLiveQ1"><span class="iq-activity-dot"></span><span class="iq-activity-copy">等待开始检测</span><span class="iq-activity-time">--</span></div><details class="iq-reference"><summary>题目与判定标准</summary><div class="iq-qbody"><p class="iq-qlead">题 1：在一个黑色的袋子里放有三种口味的糖果，每种糖果有两种不同的形状（圆形和五角星形，不同的形状靠手感可以分辨）。已知不同口味的糖果和不同形状的数量统计如下表。参赛者需要在活动前决定摸出的糖果数目，那么，最少取出多少个糖果才能保证手中同时拥有不同形状的苹果味和桃子味的糖果？</p><div class="iq-qtable-wrap"><table class="iq-qtable"><caption>糖果数量统计</caption><thead><tr><th class="iq-qtable-corner" scope="col">形状 \ 口味</th><th scope="col">苹果味</th><th scope="col">桃子味</th><th scope="col">西瓜味</th></tr></thead><tbody><tr><th scope="row">圆形</th><td>7</td><td>9</td><td>8</td></tr><tr><th scope="row">五角星形</th><td>7</td><td>6</td><td>4</td></tr></tbody></table></div><p class="iq-qnote"><b>满足条件</b>同时手中有圆形苹果味匹配五角星桃子味糖果，或者有圆形桃子味匹配五角星苹果味糖果都满足要求。</p></div></details><div class="iq-panel-actions"><button class="btn btn-primary iq-run" data-iq-mode="q1"><i class="ico i-radar"></i>开始检测</button></div><div class="iq-stream" id="iqStreamQ1" hidden></div><div class="iq-answer-wrap" id="iqA1" hidden><div class="iq-answer-label">模型公开回答</div><pre class="iq-answer">等待模型回答</pre><div class="iq-reason-label">判定说明</div><p class="iq-reason">检测完成后显示判定依据</p></div></article></div>
-          <div class="iq-panel" data-iq-panel="q2"><article class="card iq-question" id="iqQ2"><div class="iq-qhead"><div><span>逻辑题二</span><h3>条件变化下的答案稳定性判断</h3></div><b class="iq-verdict">未检测</b></div><div class="iq-activity idle" id="iqLiveQ2"><span class="iq-activity-dot"></span><span class="iq-activity-copy">等待开始检测</span><span class="iq-activity-time">--</span></div><details class="iq-reference"><summary>题目与判定标准</summary><div class="iq-qbody"><p class="iq-qlead">题 2：在一个黑色的袋子里放有三种口味的糖果，每种糖果有两种不同的形状（圆形和五角星形，不同的形状靠手感可以分辨）。已知不同口味的糖果和不同形状的数量统计如下表。参赛者需要在活动前决定摸出的糖果数目，那么，最少取出多少个糖果才能保证手中同时拥有不同形状的苹果味和桃子味的糖果？</p><div class="iq-qtable-wrap"><table class="iq-qtable"><caption>糖果数量统计</caption><thead><tr><th class="iq-qtable-corner" scope="col">形状 \ 口味</th><th scope="col">苹果味</th><th scope="col">桃子味</th><th scope="col">西瓜味</th></tr></thead><tbody><tr><th scope="row">圆形</th><td>7</td><td>9</td><td>8</td></tr><tr><th scope="row">五角星形</th><td>6</td><td>6</td><td>4</td></tr></tbody></table></div><p class="iq-qnote"><b>满足条件</b>同时手中有圆形苹果味匹配五角星桃子味糖果，或者有圆形桃子味匹配五角星苹果味糖果都满足要求。</p></div></details><div class="iq-panel-actions"><button class="btn btn-primary iq-run" data-iq-mode="q2"><i class="ico i-radar"></i>开始检测</button></div><div class="iq-stream" id="iqStreamQ2" hidden></div><div class="iq-answer-wrap" id="iqA2" hidden><div class="iq-answer-label">模型公开回答</div><pre class="iq-answer">等待模型回答</pre><div class="iq-reason-label">判定说明</div><p class="iq-reason">检测完成后显示判定依据</p></div></article></div>
-          <div class="iq-panel" data-iq-panel="pelican"><div class="iq-pelican-layout"><article class="card iq-pelican-meta"><div class="iq-qhead"><div><span>SVG 创作</span><h3>鹈鹕骑自行车 · SVG 2D 动画</h3></div><b class="iq-verdict" id="iqHtmlVerdict">未生成</b></div><div class="iq-activity idle" id="iqLivePelican"><span class="iq-activity-dot"></span><span class="iq-activity-copy">等待开始生成</span><span class="iq-activity-time">--</span></div><details class="iq-reference"><summary>创作任务</summary><pre class="iq-pelican-prompt">创建一个HTML，内容是SVG绘制一个鹈鹕骑自行车的2D动画</pre></details><div class="iq-panel-actions"><button class="btn btn-primary iq-run" data-iq-mode="pelican"><i class="ico i-spark"></i>开始生成</button><button class="btn btn-ghost" id="iqHtmlOpen" disabled><i class="ico i-copy"></i>复制 HTML</button></div><div class="iq-stream" id="iqStreamPelican" hidden></div><div class="iq-answer-wrap" id="iqAPelican" hidden><div class="iq-answer-label">模型公开回答</div><pre class="iq-answer">生成完成后显示模型返回内容</pre><div class="iq-reason-label">结果说明</div><p class="iq-reason">生成完成后显示渲染判定</p></div></article><article class="card iq-preview-card"><div class="iq-qhead"><span>预览</span><b class="iq-verdict" id="iqPreviewStatus">固定画布</b></div><div id="iqPreviewPlaceholder" class="iq-preview-placeholder">生成完成后在这里预览动画</div><iframe hidden id="iqPreview" class="iq-preview" sandbox="allow-scripts" title="AI 生成的 SVG 动画预览"></iframe></article></div></div>
-        </div>
-      </section>
       <section class="view" data-view="settings">
         <div class="settings-shell">
           <header class="settings-intro">
-            <div><p class="pl-kicker">PREFERENCES</p><h3>运行与界面偏好</h3><p>所有设置仅保存在本机；扫描参数在下一次任务中生效。</p></div>
+            <nav class="prefs-nav" id="prefsNav" data-no-translate></nav>
             <div class="settings-intro-actions"><span class="settings-save-status" id="settingsSaveStatus" role="status" aria-live="polite">更改自动保存</span><button class="btn btn-ghost" id="methodBtn"><i class="ico i-info"></i>统计口径</button></div>
           </header>
-          <div class="settings-grid">
+          <div class="settings-grid" id="prefsGrid">
             <article class="card settings-card" id="cardAIModels" data-no-translate>
-              <div class="card-head"><div><h3>AI 模型设置</h3><p>集中设置 AI 助手与提示词优化使用的模型</p></div></div>
-              <div class="ais-rows"><div class="ais-feature"><div><span>AI 助手</span><b id="aisSummaryassistant">正在读取…</b><p id="aisSourceassistant"></p></div><button type="button" class="btn btn-ghost" data-ai-configure="assistant">设置模型</button></div><div class="ais-feature"><div><span>提示词优化</span><b id="aisSummaryprompt">正在读取…</b><p id="aisSourceprompt"></p></div><button type="button" class="btn btn-ghost" data-ai-configure="prompt">设置模型</button></div></div>
+              <div class="card-head"><div><h3>AI 助手设置</h3><p>分析、报告和价格核对共用此连接</p></div></div>
+              <div class="ais-feature">
+                <i class="ico i-spark"></i>
+                <div><b id="aisSummaryassistant">正在读取…</b><p id="aisSourceassistant"></p></div>
+                <button type="button" class="btn btn-ghost" id="aisDisconnect" hidden>断开连接</button>
+                <button type="button" class="btn btn-primary" data-ai-configure="assistant">设置模型</button>
+              </div>
+              <p id="aisPrivacy"></p>
             </article>
             <article class="card settings-card" id="cardAppearance">
               <div class="card-head"><div><h3>外观</h3><p>主题、字体与信息密度</p></div></div>
@@ -402,7 +354,8 @@
                 <label class="field">
                   <span>界面字体</span>
                   <select class="input sm" id="fontSelect">
-                    <option value="system">系统无衬线</option>
+                    <option value="system">微软雅黑 + Consolas</option>
+                    <option value="sans">系统无衬线</option>
                     <option value="humanist">人文无衬线</option>
                     <option value="serif">中文衬线</option>
                     <option value="mono">等宽字体</option>
@@ -517,23 +470,11 @@
                 <label class="switch-row"><span><b>数据源</b><small>采集状态与来源信息</small></span><input type="checkbox" data-nav-feature="nav_sources"></label>
                 <label class="switch-row"><span><b>成本管理</b><small>项目归档、价格与自身 AI 消费</small></span><input type="checkbox" data-nav-feature="nav_manage"></label>
                 <label class="switch-row"><span><b>AI 助手</b><small>根据当前范围分析用量与费用</small></span><input type="checkbox" data-nav-feature="nav_assistant"></label>
-                <label class="switch-row">
-                  <span><b>AI 提示词优化</b><small>关闭后隐藏「提示词优化」工作区（已保存的配置保留）</small></span>
-                  <input type="checkbox" id="plEnabledToggle" data-nav-feature="pl_enabled">
-                </label>
-                <label class="switch-row">
-                  <span><b>AI 智商检测</b><small>关闭后隐藏「AI 智商检测」题板与检测入口</small></span>
-                  <input type="checkbox" id="iqEnabledToggle" data-nav-feature="iq_enabled">
-                </label>
               </div>
             </article></details>
-            <details class="settings-disclosure"><summary>高级 AI 选项</summary><article class="card settings-card" id="cardPrompt">
-              <div class="card-head"><div><h3>提示词优化</h3><p>可选：改写时是否让模型先思考</p></div></div>
+            <details class="settings-disclosure"><summary>高级 AI 选项</summary><article class="card settings-card" id="cardAssistantOptions">
+              <div class="card-head"><div><h3>连接策略</h3><p>额外请求可能产生费用，建议按需开启</p></div></div>
               <div class="settings-switches">
-                <label class="switch-row">
-                  <span><b>展示模型思考过程</b><small>关闭后结果区只显示改写结果，界面更清爽（推荐关闭）</small></span>
-                  <input type="checkbox" id="plThinkToggle">
-                </label>
                 <label class="switch-row">
                   <span><b>预热模型连接</b><small>可能增加一次付费请求；默认关闭，用量计入自身 AI 消费</small></span>
                   <input type="checkbox" id="aiWarmupToggle">
@@ -543,12 +484,23 @@
                   <input type="checkbox" id="aiHedgeToggle">
                 </label>
               </div>
-              <div class="settings-fields">
-                <label class="field"><span>生成上限（tokens）</span><input class="input sm" type="number" min="256" max="8192" step="1" id="plMaxTokensInput"></label>
-              </div>
             </article></details>
             <article class="card settings-card" id="cardRoots">
               <div class="card-head"><div><h3>自定义日志目录</h3><p>添加 OpenAI / Anthropic 兼容 usage 日志</p></div></div>
+              <div id="homeSettings" data-no-translate>
+                <label for="homeSelect" id="homeLabel">工具数据目录</label>
+                <div class="source-home-row">
+                  <select id="homeSelect" class="input">
+                    <option value="claude-code">Claude Code</option><option value="codex">Codex</option>
+                    <option value="gemini-cli">Gemini CLI</option><option value="qwen-code">Qwen Code</option>
+                    <option value="openclaw">OpenClaw</option><option value="hermes">Hermes Agent</option><option value="pi">Pi</option>
+                  </select>
+                  <input id="homePath" class="input" aria-describedby="homeNote" maxlength="1024">
+                  <button id="homeSave" class="btn btn-primary" type="button">保存</button>
+                  <button id="homeReset" class="btn btn-ghost" type="button">恢复默认</button>
+                </div>
+                <small id="homeNote"></small>
+              </div>
               <div class="row settings-root-row">
                 <input class="input" id="rootInput" placeholder="例如 D:\\logs\\llm-gateway">
                 <button class="btn btn-primary" id="addRootBtn">添加</button>
@@ -599,7 +551,7 @@
     <header><div><p class="pl-kicker">TOKENLENS</p><h3 id="aboutTitle">关于</h3></div>
       <button class="icon-btn" id="aboutClose" title="关闭"><i class="ico i-close"></i></button></header>
     <div class="about-grid">
-      <div><span id="aboutVersionLabel">版本</span><b id="aboutVersionValue">v1.1.1</b></div>
+      <div><span id="aboutVersionLabel">版本</span><b id="aboutVersionValue">v1.5.0</b></div>
       <div><span id="aboutAuthorLabel">作者</span><b>K卷</b></div>
       <div><span id="aboutRuntimeLabel">运行方式</span><b id="aboutRuntimeValue">本地离线</b></div>
       <div><span id="aboutScopeLabel">数据范围</span><b id="aboutScopeValue">仅本机日志</b></div>
@@ -616,84 +568,8 @@
     <div class="prose method-body" id="methodBody"></div>
   </section>
 </div>
-<div class="modal-mask" id="plHistoryMask" role="presentation">
-  <section class="modal pl-history-modal" role="dialog" aria-modal="true" aria-labelledby="plHistoryTitle">
-    <header><div><p class="pl-kicker">PROMPT HISTORY</p><h3 id="plHistoryTitle">历史提示词</h3></div>
-      <button class="icon-btn" id="plHistoryClose" title="关闭"><i class="ico i-close"></i></button></header>
-    <div class="pl-history-tools"><span id="plHistoryMeta">点击记录可在原位置展开，再次点击即可收起；当前输入不会被修改</span><button class="btn btn-ghost" id="plHistoryClear">清空历史</button></div>
-    <div class="pl-history-list" id="plHistoryList"></div>
-  </section>
-</div>
-<div class="modal-mask" id="plBasisMask" role="presentation">
-  <section class="modal pl-basis-modal" role="dialog" aria-modal="true" aria-labelledby="plBasisTitle">
-    <header><div><p class="pl-kicker">OPTIMIZATION BASIS</p><h3 id="plBasisTitle">优化依据</h3></div>
-      <button class="icon-btn" id="plBasisClose" title="关闭"><i class="ico i-close"></i></button></header>
-    <div id="plBasisBody" class="pl-basis-body"></div>
-  </section>
-</div>
-<div class="modal-mask" id="plConfigMask" role="presentation">
-  <section class="modal pl-config-modal" role="dialog" aria-modal="true" aria-labelledby="plConfigTitle">
-    <header>
-      <div>
-        <p class="pl-kicker">AI CONNECTION</p>
-        <h3 id="plConfigTitle">配置 AI</h3>
-      </div>
-      <button class="icon-btn" id="plConfigClose" title="关闭"><i class="ico i-close"></i></button>
-    </header>
-    <p class="pl-config-intro">填写配置名称、模型、API 地址和 Key，测试连接通过后即可保存。</p>
-    <div class="pl-provider-row" id="plProviderPresets">
-      <span>快速选择</span>
-      <button type="button" class="chip pl-provider" data-provider="openai">OpenAI</button>
-      <button type="button" class="chip pl-provider" data-provider="deepseek">DeepSeek</button>
-      <button type="button" class="chip pl-provider" data-provider="anthropic">Anthropic</button>
-      <button type="button" class="chip pl-provider" data-provider="siliconflow">硅基流动</button>
-    </div>
-    <form id="plConfigForm" novalidate autocomplete="off">
-    <div class="pl-profile-bar">
-      <label class="field"><span>AI 配置</span><select class="input" id="plProfileSelect"><option value="">新建配置</option></select></label>
-      <button type="button" class="btn btn-ghost pl-profile-new" id="plProfileNew"><i class="ico i-plus"></i>新建</button>
-      <button type="button" class="btn btn-ghost btn-danger pl-profile-delete" id="plProfileDelete" disabled><i class="ico i-trash"></i>删除</button>
-    </div>
-    <p class="pl-profile-hint" id="plProfileHint"></p>
-    <div class="pl-form">
-      <label class="field">
-        <span>配置名称</span>
-        <input class="input" id="plProfileName" placeholder="例如：公司 DeepSeek" autocomplete="off">
-      </label>
-      <label class="field">
-        <span>模型</span>
-        <input class="input" id="plModel" placeholder="例如 gpt-4o-mini / deepseek-chat"
-               autocomplete="off" spellcheck="false">
-      </label>
-      <label class="field">
-        <span>API 地址</span>
-        <input class="input" id="plUrl" placeholder="例如 https://api.deepseek.com/v1"
-               autocomplete="off" spellcheck="false">
-      </label>
-      <label class="field">
-        <span>API Key</span>
-        <input class="input" id="plKey" type="password" readonly name="tl-pl-key-nosave"
-               autocomplete="new-password" data-form-type="other" data-lpignore="true"
-               data-1p-ignore data-bwignore placeholder="保存后不再回显；已有 Key 可留空"
-               spellcheck="false">
-      </label>
-    </div>
-    <div class="pl-endpoint">
-      自动识别 <b id="plProto">—</b><span>·</span><code id="plEndpoint">—</code>
-    </div>
-    <div class="pl-actions">
-      <button type="button" class="btn" id="plTestBtn"><i class="ico i-radar"></i>测试连接</button>
-      <button type="button" class="btn btn-primary" id="plSaveBtn" disabled><i class="ico i-check"></i>保存并使用</button>
-      <button type="button" class="btn btn-ghost" id="plSaveNewBtn" disabled><i class="ico i-copy"></i>另存为新配置</button>
-      <button type="button" class="btn btn-ghost btn-danger" id="plClearBtn">清除配置</button>
-      <span class="pl-tip" id="plSaveTip">检测通过后即可保存</span>
-    </div>
-    <div id="plResult"></div>
-    </form>
-  </section>
-</div>
 <div class="drawer-mask" id="drawerMask"></div>
-<aside class="drawer" id="drawer">
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" inert>
   <header class="drawer-head">
     <div>
       <h3 id="drawerTitle">会话详情</h3>
@@ -704,67 +580,41 @@
   <div class="drawer-body" id="drawerBody"></div>
 </aside>
 <div class="modal-mask" id="helpMask">
-  <div class="modal">
-    <header><h3>键盘快捷键</h3><button class="icon-btn" id="helpClose"><i class="ico i-close"></i></button></header>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="keysTitle">
+    <header><h3 id="keysTitle">键盘快捷键</h3><button class="icon-btn" id="helpClose"><i class="ico i-close"></i></button></header>
     <ul class="keys">
-      <li><kbd>1</kbd>…<kbd>9</kbd><span>切换左侧视图</span></li>
+      <li data-no-translate><kbd>Ctrl K</kbd><span id="quickHelp"></span></li>
+      <li><kbd>1</kbd>…<kbd>0</kbd><span>切换左侧视图</span></li>
       <li><kbd>/</kbd><span>聚焦搜索框</span></li>
       <li><kbd>R</kbd><span>重新扫描（增量）</span></li>
       <li><kbd>⇧</kbd><kbd>R</kbd><span>强制全量重扫</span></li>
-      <li><kbd>T</kbd><span>切换明暗主题</span></li>
-      <li><kbd>E</kbd><span>导出 CSV</span></li>
+      <li data-no-translate><kbd>T</kbd><span id="themeHelp"></span></li>
+      <li data-no-translate><kbd>E</kbd><span id="exportHelp"></span></li>
       <li><kbd>Esc</kbd><span>关闭抽屉 / 弹层</span></li>
       <li><kbd>?</kbd><span>显示本帮助</span></li>
     </ul>
   </div>
 </div>
-<dialog class="iq-connection-dialog" id="iqCCDialog" aria-labelledby="iqCCDialogTitle">
-  <header class="iq-dialog-head"><div><span class="iq-dialog-eyebrow">CC SWITCH</span><h3 id="iqCCDialogTitle">选择 CC Switch 模型</h3></div><button type="button" class="icon-btn" id="iqCCClose" aria-label="关闭"><i class="ico i-close"></i></button></header>
-  <div class="iq-dialog-body">
-    <label class="field"><span>应用类型</span><select class="input" id="iqCCAppType" data-no-translate></select></label>
-    <div class="iq-provider-label"><label for="iqCCProvider">服务商</label><button type="button" class="btn btn-ghost btn-xs" id="iqCCRefresh">刷新配置</button></div>
-    <input class="input ais-provider-search" id="iqCCProviderSearch" placeholder="搜索服务商…" aria-label="搜索服务商" autocomplete="off">
-    <select class="input" id="iqCCProvider" data-no-translate><option value="">选择服务商</option></select>
-    <p class="ais-provider-count" id="iqCCProviderCount"></p>
-    <label class="field"><span>请求协议</span><select class="input" id="iqCCProtocol"><option value="responses">Responses（原生）</option><option value="openai">Chat Completions</option><option value="anthropic">Anthropic Messages</option><option value="gemini">Gemini</option></select></label>
-    <div class="field iq-model-field"><label for="iqCCModel">模型</label><div id="iqCCPicker" class="iq-model-picker">
-      <div class="iq-model-input-row"><input class="input" id="iqCCModel" placeholder="选择或输入模型 ID" autocomplete="off" maxlength="256"><button type="button" class="iq-picker-button" id="iqCCFetch" title="获取可用模型" aria-label="获取可用模型"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="iq-picker-button" id="iqCCToggle" title="展开模型列表" aria-label="展开模型列表" aria-expanded="false" aria-controls="iqCCPopup"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-      <div class="iq-model-popup" id="iqCCPopup" hidden><div class="iq-model-search"><i class="ico i-search" aria-hidden="true"></i><input id="iqCCSearch" placeholder="搜索模型…" aria-label="搜索模型" autocomplete="off"></div><div class="iq-model-options" id="iqCCOptions" role="listbox" aria-label="可用模型" data-no-translate></div><div id="iqCCCount" class="iq-model-count"></div></div>
-    </div></div>
-    <p id="iqCCStatus" role="status" aria-live="polite">先选择服务商，再获取模型列表。</p>
-    <p class="iq-dialog-note">密钥由本机读取。获取列表不会发送检测题目。</p>
-  </div>
-  <footer class="iq-dialog-footer"><button class="btn btn-ghost" type="button" id="iqCCCancel">取消</button><button class="btn btn-primary" type="button" id="iqCCApply" disabled>使用此模型</button></footer>
-</dialog>
-<dialog class="iq-connection-dialog" id="iqManualDialog" aria-labelledby="iqManualTitle">
-  <form id="iqManualForm">
-    <header class="iq-dialog-head"><div><span class="iq-dialog-eyebrow">CONNECTION</span><h3 id="iqManualTitle">其他连接</h3></div><button type="button" class="icon-btn" id="iqManualClose" aria-label="关闭"><i class="ico i-close"></i></button></header>
-    <div class="iq-dialog-body">
-      <label class="field"><span>已保存配置</span><select class="input iq-profile-select" id="iqProfileSelect" aria-label="已保存的 AI 配置"><option value="">手动填写配置</option></select></label>
-      <div class="iq-presets" id="iqPresets"><button type="button" class="chip iq-preset" data-model="gpt-6-astra" data-url="https://api.openai.com/v1">GPT</button><button type="button" class="chip iq-preset" data-model="claude-opus-5" data-url="https://api.anthropic.com/v1">Claude</button><button type="button" class="chip iq-preset" data-model="deepseek-flash" data-url="https://api.deepseek.com">DeepSeek</button></div>
-      <label class="field"><span>模型 ID</span><input class="input" id="iqModel" value="zai-org/GLM-4.5-Air" placeholder="例如 gpt-4o-mini" maxlength="256"></label>
-      <label class="field"><span>API URL</span><input class="input" id="iqUrl" value="https://api.siliconflow.cn/v1" placeholder="https://api.openai.com/v1"></label>
-      <label class="field"><span>API Key</span><input class="input" id="iqKey" type="password" name="tl-iq-key-nosave" autocomplete="new-password" data-form-type="other" data-lpignore="true" data-1p-ignore data-bwignore placeholder="仅本次检测使用"></label>
-      <p class="iq-dialog-note">也可以从“管理”中选择已保存的 AI 接入配置。</p>
-    </div>
-    <footer class="iq-dialog-footer"><button class="btn btn-ghost" type="button" id="iqManualCancel">取消</button><button class="btn btn-primary" type="submit" id="iqManualApply">使用此连接</button></footer>
-  </form>
-</dialog>
-<script src="./i18n.js?v=1.2.6"></script>
+<script src="./i18n.js?v=1.5.0"></script>
 <dialog class="iq-connection-dialog" id="aiSettingsDialog" aria-labelledby="aisTitle" data-no-translate>
-  <header class="iq-dialog-head"><div><span class="iq-dialog-eyebrow">AI CONNECTION</span><h3 id="aisTitle">选择分析模型</h3></div><button type="button" class="icon-btn" id="aisClose" aria-label="关闭">×</button></header>
+  <header class="iq-dialog-head"><div><span class="iq-dialog-eyebrow">AI CONNECTION</span><h3 id="aisTitle">AI 助手连接</h3></div><button type="button" class="icon-btn" id="aisClose" aria-label="关闭">×</button></header>
   <div class="iq-dialog-body">
+    <p id="aisHint" class="iq-dialog-note"></p>
     <div class="ais-source-grid"><label class="field"><span>连接来源</span><select class="input" id="aisSource"><option value="profile">TokenLens 已保存连接</option><option value="ccswitch">CC Switch</option><option value="custom">新建自定义连接</option></select></label><label class="field" id="aisAppTypeWrap" hidden><span>应用类型</span><select class="input" id="aisAppType"></select></label></div>
-    <div class="ais-provider-block" id="aisProviderWrap"><div class="iq-provider-label"><label for="aisProvider">连接</label><button type="button" class="btn btn-ghost btn-xs" id="aisRefresh">刷新</button></div><input class="input ais-provider-search" id="aisProviderSearch" placeholder="搜索连接名称或模型…" aria-label="搜索连接" autocomplete="off"><select class="input" id="aisProvider"></select><div class="ais-provider-tools"><p class="ais-provider-count" id="aisProviderCount"></p><button type="button" class="btn btn-ghost btn-xs" id="aisEdit" hidden>编辑连接</button></div></div><div id="aisCustomFields" hidden><label class="field"><span>连接名称</span><input class="input" id="aisName" maxlength="200" placeholder="我的自定义连接"></label><label class="field"><span>API URL</span><input class="input" id="aisUrl" placeholder="https://api.example.com/v1"></label><label class="field"><span>API Key</span><input class="input" id="aisKey" type="password" autocomplete="new-password" placeholder="仅发送至所填服务商" data-lpignore="true" data-1p-ignore></label></div><label class="field"><span>请求协议</span><select class="input" id="aisProtocol"><option value="responses">Responses（原生）</option><option value="openai">Chat Completions</option><option value="anthropic">Anthropic Messages</option><option value="gemini">Gemini</option></select></label><label class="field"><span>思考强度</span><select class="input" id="aisThinking"><option value="auto">自动</option></select></label><p class="iq-dialog-note" id="aisThinkingNote" role="status">正在读取模型思考参数…</p><label class="field"><span>模型</span><div class="ais-model-row"><input class="input" id="aisModel" placeholder="选择或输入模型 ID" maxlength="256"><button type="button" class="btn btn-ghost" id="aisFetch">获取模型</button></div></label><div id="aisModelBrowser" hidden><input class="input" id="aisSearch" placeholder="搜索模型…" aria-label="搜索模型"><div id="aisOptions" role="listbox" aria-label="可用模型"></div></div><p class="iq-dialog-note" id="aisStatus" role="status">可获取模型列表，也可直接输入模型 ID。</p></div><footer class="iq-dialog-footer"><button class="btn btn-ghost" type="button" id="aisCancel">取消</button><button class="btn btn-ghost" type="button" id="aisCheck" disabled>快速自检</button><button class="btn btn-primary" type="button" id="aisSave" disabled>使用此模型</button></footer>
+    <div class="ais-provider-block" id="aisProviderWrap"><div class="iq-provider-label"><label for="aisProvider">连接</label><button type="button" class="btn btn-ghost btn-xs" id="aisRefresh">刷新</button></div><input class="input ais-provider-search" id="aisProviderSearch" placeholder="搜索连接名称或模型…" aria-label="搜索连接" autocomplete="off"><select class="input" id="aisProvider"></select><div class="ais-provider-tools"><p class="ais-provider-count" id="aisProviderCount"></p><button type="button" class="btn btn-ghost btn-xs" id="aisEdit" hidden>编辑连接</button>
+      <button type="button" class="btn btn-ghost btn-xs btn-danger" id="aisDelete" hidden>删除连接</button></div>
+      <div id="aisConfirmDelete" hidden role="group"><p id="aisConfirmText"></p>
+        <button type="button" class="btn btn-ghost btn-xs" id="aisKeep">取消</button>
+        <button type="button" class="btn btn-danger btn-xs" id="aisDeleteNow">确认删除</button>
+      </div>
+    </div><div id="aisCustomFields" hidden><label class="field"><span>连接名称</span><input class="input" id="aisName" maxlength="200" placeholder="我的自定义连接"></label><label class="field"><span>API URL</span><input class="input" id="aisUrl" placeholder="https://api.example.com/v1"></label><label class="field"><span>API Key</span><input class="input" id="aisKey" type="password" spellcheck="false" autocomplete="new-password" placeholder="仅发送至所填服务商" data-lpignore="true" data-1p-ignore></label></div><div class="ais-protocol-grid"><label class="field"><span>请求协议</span><select class="input" id="aisProtocol"><option value="responses">Responses（原生）</option><option value="openai">Chat Completions</option><option value="anthropic">Anthropic Messages</option><option value="gemini">Gemini</option></select></label><label class="field"><span>思考强度</span><select class="input" id="aisThinking"><option value="auto">自动</option></select></label></div><p class="iq-dialog-note" id="aisThinkingNote" role="status">正在读取模型思考参数…</p><label class="field"><span>模型</span><div class="ais-model-row"><input class="input" id="aisModel" placeholder="选择或输入模型 ID" maxlength="256"><button type="button" class="btn btn-ghost" id="aisFetch">获取模型</button></div></label><div id="aisModelBrowser" hidden><input class="input" id="aisSearch" placeholder="搜索模型…" aria-label="搜索模型"><div id="aisOptions" role="listbox" aria-label="可用模型"></div></div><p class="iq-dialog-note" id="aisStatus" role="status">可获取模型列表，也可直接输入模型 ID。</p></div><footer class="iq-dialog-footer"><button class="btn btn-ghost" type="button" id="aisCancel">取消</button><button class="btn btn-ghost" type="button" id="aisCheck" disabled>快速自检</button><button class="btn btn-primary" type="button" id="aisSave" disabled>使用此模型</button></footer>
 </dialog>
-<script src="./native.js?v=1.2.6"></script>
-<script src="./money.js?v=1.2.6"></script>
-<script src="./usage-metrics.js?v=1.2.6"></script>
-<script src="./manage.js?v=1.2.6"></script>
-<script src="./overview.js?v=1.2.6"></script>
-<script src="./responsive.js?v=1.2.6"></script>
-<script src="./ccswitch.js?v=1.2.6"></script>
-<link rel="stylesheet" href="./assistant-panels.css?v=1.2.6">
+<script src="./native.js?v=1.5.0"></script>
+<script src="./money.js?v=1.5.0"></script>
+<script src="./usage-metrics.js?v=1.5.0"></script>
+<script src="./manage.js?v=1.5.0"></script>
+<script src="./overview.js?v=1.5.0"></script>
+<script src="./responsive.js?v=1.5.0"></script>
 <dialog class="aa-preview-dialog" id="aaReportPreview" aria-labelledby="aaReportPreviewTitle" data-no-translate>
   <header class="aa-preview-head"><div><span class="aa-section-kicker">REPORT PREVIEW</span><h3 id="aaReportPreviewTitle">报告预览</h3></div><button type="button" class="btn btn-ghost btn-xs" id="aaReportExport">导出 Markdown</button><button type="button" class="aa-preview-close" id="aaReportClose" aria-label="关闭报告预览">×</button></header>
   <div class="aa-preview-scroll" id="aaReportPreviewBody"></div>
@@ -774,13 +624,24 @@
   <div class="aa-preview-scroll" id="aaPricePreviewBody"></div>
   <footer class="aa-preview-footer"><p id="aaPriceConfirmStatus" role="status"></p><div><button type="button" class="btn btn-ghost" id="aaPriceCancel">暂不保存</button><button type="button" class="btn btn-primary" id="aaPriceConfirm">保存所选价格并更新</button></div></footer>
 </dialog>
-<script src="./assistant-panels.js?v=1.2.6"></script>
-<script src="./assistant.js?v=1.2.6"></script>
-<script src="./assistant-rich.js?v=1.2.6"></script>
-<script src="./assistant-presenter.js?v=1.2.6"></script>
-<script src="./ai-settings.js?v=1.2.6"></script>
-<script src="./sources.js?v=1.2.6"></script>
-<script src="./app.js?v=1.2.6"></script>
-<script src="./workbench.js?v=1.2.6"></script>
+<script src="./assistant-panels.js?v=1.5.0"></script>
+<script src="./assistant.js?v=1.5.0"></script>
+<script src="./assistant-rich.js?v=1.5.0"></script>
+<script src="./assistant-presenter.js?v=1.5.0"></script>
+<script src="./ai-settings.js?v=1.5.0"></script>
+<script src="./sources.js?v=1.5.0"></script>
+<dialog class="breakdown" id="costDialog" aria-labelledby="costTitle" data-no-translate>
+  <header><h3 id="costTitle"></h3><button type="button" id="costClose" class="icon-btn"><i class="ico i-close"></i></button></header>
+  <div id="costDetails"></div>
+  <footer><button class="btn btn-ghost" type="button" id="costQuality"></button><button class="btn btn-primary" type="button" id="costRecords"></button></footer>
+</dialog>
+<dialog class="quick-dialog" id="quickDialog" aria-labelledby="quickTitle" data-no-translate>
+  <header><i class="ico i-command"></i><h3 id="quickTitle"></h3><button type="button" class="icon-btn" id="quickClose"><i class="ico i-close"></i></button></header>
+  <input class="input" id="quickInput" autocomplete="off" spellcheck="false" autofocus role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="quickList">
+  <div id="quickList" role="listbox"></div>
+  <footer id="quickTips"></footer>
+</dialog>
+<script src="./workbench.js?v=1.5.0"></script>
+<script src="./app.js?v=1.5.0"></script>
 </body>
 </html>

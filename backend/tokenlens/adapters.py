@@ -18,6 +18,7 @@ from __future__ import annotations
 import csv
 import contextlib
 import glob
+from functools import lru_cache
 import io
 import json
 import logging
@@ -39,14 +40,14 @@ try:
 except Exception:  # pragma: no cover - depends on the host installation
     _zstandard = None
 
-from .models import UsageRecord, SourceReport, Status, to_epoch, _i
+from .models import MAX_USAGE_COST, UsageRecord, SourceReport, Status, to_epoch, _i
 from .pricing import estimate_cost
 
 _LOG = logging.getLogger("tokenlens.adapters")
 _PARSE_CONTEXT = threading.local()
 # Semantic changes must invalidate unchanged source files on the next scan.
 # The previous snapshot remains available until a replacement succeeds.
-PARSER_VERSION = "11-mirror-and-crossfile-dedup"
+PARSER_VERSION = "12-accounting-and-currency"
 
 
 def stable_event_id(tool: str, source: str, scope: str = "", explicit: str = "", payload=None) -> str:
@@ -116,25 +117,29 @@ def walk_readable(root):
     return os.walk(root, onerror=fail)
 
 
-def file_fingerprint(path, dependencies=()):
+def parser_version(adapter=None):
+    revision = getattr(adapter, "PARSER_REVISION", "")
+    return PARSER_VERSION + (":" + adapter.id + "-" + revision if revision else "")
+
+
+def file_fingerprint(path, dependencies=(), *, adapter=None, stat=None):
     """Include WAL state and declared cross-file dependencies in freshness."""
-    parts = [("parser_version", PARSER_VERSION)]
+    parts = [("parser_version", parser_version(adapter))]
     paths = [path] + sorted(set(dependencies))
     if path.lower().endswith((".db", ".sqlite", ".sqlite3", ".vscdb")):
         paths.extend((path + "-wal", path + "-journal"))
     for p in paths:
         try:
-            st = os.stat(p)
+            st = stat if p == path and stat is not None else os.stat(p)
             parts.append((p, st.st_size, st.st_mtime_ns, file_change_time(p, st), st.st_dev, st.st_ino))
         except FileNotFoundError:
             parts.append((p, None))
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-def file_change_time(path, stat):
-    """Windows st_ctime is creation time; query NTFS change time for rewrites."""
-    if os.name != "nt":
-        return stat.st_ctime_ns
+@lru_cache(maxsize=1)
+def _windows_file_api():
+    # Bind the Win32 functions once, never cache the file timestamp itself.
     import ctypes
     from ctypes import wintypes
     class BasicInfo(ctypes.Structure):
@@ -145,20 +150,29 @@ def file_change_time(path, stat):
     create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
                        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
     create.restype = wintypes.HANDLE
+    get_info = kernel.GetFileInformationByHandleEx
+    get_info.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    get_info.restype = wintypes.BOOL
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    return BasicInfo, create, get_info, close
+
+
+def file_change_time(path, stat):
+    """Windows st_ctime is creation time; query NTFS change time for rewrites."""
+    if os.name != "nt":
+        return stat.st_ctime_ns
+    import ctypes
+    BasicInfo, create, get_info, close = _windows_file_api()
     handle = create(path, 0x80, 7, None, 3, 0x02000000, None)
     if handle == ctypes.c_void_p(-1).value:
         raise OSError(ctypes.get_last_error(), "file change time unavailable")
     try:
-        get_info = kernel.GetFileInformationByHandleEx
-        get_info.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
-        get_info.restype = wintypes.BOOL
         info = BasicInfo()
         if not get_info(handle, 0, ctypes.byref(info), ctypes.sizeof(info)):
             raise OSError(ctypes.get_last_error(), "file change time unavailable")
         return info.change
     finally:
-        close = kernel.CloseHandle
-        close.argtypes = (wintypes.HANDLE,)
         close(handle)
 
 HOME = os.path.expanduser("~")
@@ -400,6 +414,11 @@ class Adapter:
     def __init__(self, cfg):
         self.cfg = cfg
 
+    def home_dir(self, default, env=""):
+        overrides = self.cfg.get("source_homes") if self.cfg else {}
+        chosen = (overrides or {}).get(self.id) or (os.environ.get(env) if env else "")
+        return os.path.abspath(os.path.expanduser(chosen)) if chosen else os.path.join(HOME, default)
+
     # --- 需要子类实现 --------------------------------------------------
     def enumerate(self) -> List[str]:
         """返回本次需要扫描的文件列表。"""
@@ -439,11 +458,15 @@ class ClaudeCodeAdapter(Adapter):
     color = "#d97757"
     glyph = "C"
     homepage = "https://claude.com/claude-code"
-    detail = "读取 ~/.claude/projects/**/*.jsonl 中每条 assistant 消息的 usage 字段（含缓存读写）"
+    detail = "读取主会话和 subagents 子代理用量，支持 CLAUDE_CONFIG_DIR，分列缓存读写"
     INCREMENTAL_JSONL = True
 
+    PARSER_REVISION = "2"
+
     def enumerate(self):
-        return glob_files(os.path.join(HOME, ".claude", "projects", "*", "*.jsonl"))
+        base = os.path.join(glob.escape(self.home_dir(".claude", "CLAUDE_CONFIG_DIR")), "projects", "*")
+        return glob_files(os.path.join(base, "*.jsonl"),
+                          os.path.join(base, "*", "subagents", "agent-*.jsonl"))
 
     def parse(self, path):
         yield from self.parse_lines(path, iter_lines(path), {})
@@ -473,8 +496,10 @@ class ClaudeCodeAdapter(Adapter):
             # unique.  Older rows without an ID still get a canonical line
             # identity, which deduplicates exact replays without token-based
             # collapsing of separate turns.
-            explicit_id = (o.get("uuid") or o.get("requestId") or o.get("request_id")
-                           or msg.get("id") or msg.get("uuid") or "")
+            explicit_id = (o.get("requestId") or o.get("request_id") or msg.get("id")
+                           or o.get("uuid") or msg.get("uuid") or "")
+            if msg.get("id") and (o.get("requestId") or o.get("request_id")):
+                explicit_id = str(explicit_id) + "/" + str(msg["id"])
             event_id = stable_event_id(
                 self.id, path, str(o.get("sessionId") or ""), str(explicit_id),
                 o)
@@ -506,14 +531,19 @@ class CodexAdapter(Adapter):
 
     def _home(self):
         # Codex honours CODEX_HOME for relocated state directories.
-        return os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")
+        return self.home_dir(".codex", "CODEX_HOME")
 
     def _state_db(self):
-        for name in ("state_5.sqlite", "state_4.sqlite", "state.sqlite"):
-            p = os.path.join(self._home(), name)
-            if os.path.exists(p):
-                return p
-        return ""
+        # Compare numeric suffixes (10 > 9), never sum different schema versions.
+        home = self._home()
+        try:
+            names = os.listdir(home)
+        except FileNotFoundError:
+            return ""
+        versions = [(int(m[1] or 0), name) for name in names
+                    if (m := re.fullmatch(r"state(?:_(\d{1,6}))?\.sqlite", name))]
+        return next((os.path.join(home, name) for _, name in sorted(versions, reverse=True)
+                     if os.path.isfile(os.path.join(home, name))), "")
 
     def enumerate(self):
         if self.cfg.get("codex_quick"):
@@ -525,7 +555,7 @@ class CodexAdapter(Adapter):
         patterns = []
         for base in ("sessions", "archived_sessions"):
             for name in ("rollout-*.jsonl", "rollout-*.jsonl.zst", "rollout-*.jsonl.zstd"):
-                patterns.append(os.path.join(self._home(), base, "**", name))
+                patterns.append(os.path.join(glob.escape(self._home()), base, "**", name))
         return glob_files(*patterns)
 
     def scan_db(self, path):
@@ -535,10 +565,13 @@ class CodexAdapter(Adapter):
         try:
             con = source_connection(path)
             con.row_factory = sqlite3.Row
-            for r in con.execute(
-                "SELECT id, cwd, model, tokens_used, created_at, updated_at, title, source, cli_version "
-                "FROM threads WHERE tokens_used > 0"
-            ):
+            cols = {r[1] for r in con.execute("PRAGMA table_info(threads)")}
+            stamp = next((k for k in ("updated_at_ms", "updated_at", "created_at_ms", "created_at") if k in cols), None)
+            if not stamp or not {"id", "tokens_used"} <= cols:
+                raise ValueError("Codex threads schema has no usable usage totals")
+            fields = [name if name in cols else "'' AS " + name for name in ("cwd", "model", "title")]
+            sql = "SELECT id,tokens_used," + stamp + " AS updated_at," + ",".join(fields)
+            for r in con.execute(sql + " FROM threads WHERE tokens_used > 0"):
                 ts = to_epoch(r["updated_at"])
                 model = r["model"] or "codex"
                 total = _i(r["tokens_used"])
@@ -601,6 +634,11 @@ class CodexAdapter(Adapter):
                     state["unrecorded_events_overflow"] = True
 
         for line in lines:
+            # During a representation switch an invalid line must not silently
+            # retire the old thread summary. Ordinary scans retain the fast path.
+            if getattr(self, "validate_rollouts", False) and line.strip():
+                if not isinstance(json.loads(line), dict):
+                    raise ValueError("Codex 会话中存在无效记录")
             if '"session_meta"' in line:
                 o = safe_json(line)
                 if not isinstance(o, dict) or o.get("type") != "session_meta":
@@ -833,18 +871,29 @@ class GeminiCliAdapter(Adapter):
     detail = "读取 Gemini CLI JSON / JSONL 会话；按消息 ID 重放更新，避免缓存和重复消息被重复计数"
 
     def enumerate(self):
-        paths = glob_files(os.path.join(HOME, ".gemini", "tmp", "*", "chats", "**", "*.jsonl"))
-        paths += glob_files(os.path.join(HOME, ".gemini", "tmp", "*", "chats", "**", "*.json"))
-        # Resumed legacy JSON sessions migrate to JSONL; count the current file.
-        return [path for path in paths if not path.endswith(".json") or path[:-5] + ".jsonl" not in paths]
+        chats = os.path.join(glob.escape(self.home_dir(".gemini")), "tmp", "*", "chats", "**")
+        paths = glob_files(os.path.join(chats, "*.jsonl"), os.path.join(chats, "*.json"))
+        indexed = set(paths)
+        return [p for p in paths if not p.endswith(".json") or p + "l" not in indexed]
+
+    def cache_dependencies(self, path):
+        return (self._project_file(path),)
+
+    @staticmethod
+    def _project_file(path):
+        for parent in Path(path).parents:
+            if parent.name == "chats":
+                return str(parent.parent / ".project_root")
+        return os.path.join(os.path.dirname(os.path.dirname(path)), ".project_root")
 
     def parse(self, path):
         session = os.path.basename(path).rsplit(".", 1)[0]
         project = ""
-        root = os.path.join(os.path.dirname(os.path.dirname(path)), ".project_root")
+        root = self._project_file(path)
         if os.path.exists(root):
             try:
-                project = open(root, encoding="utf-8", errors="replace").read().strip()
+                with open(root, encoding="utf-8", errors="replace") as handle:
+                    project = handle.read().strip()
             except OSError:
                 project = ""
         messages = {}
@@ -1337,16 +1386,17 @@ class OpenCodeAdapter(Adapter):
     homepage = "https://opencode.ai"
     detail = "读取 ~/.local/share/opencode 与 mimocode 的 SQLite session 表（含成本字段）"
 
+    PARSER_REVISION = "2"
+
     def _dbs(self):
+        data = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share")
         out = []
         for name in ("opencode", "mimocode"):
-            p = os.path.join(HOME, ".local", "share", name, "%s.db" % name)
-            if os.path.exists(p):
+            root = glob.escape(os.path.join(data, name))
+            for p in glob_files(os.path.join(root, name + ".db"), os.path.join(root, name + "-*.db")):
                 out.append((name, p))
-        # 兼容 XDG / 旧版本位置
-        for pat in (os.path.join(APPDATA, "opencode", "*.db"),
-                    os.path.join(LOCALAPPDATA, "opencode", "*.db")):
-            for p in glob.glob(pat):
+        for root in (APPDATA, LOCALAPPDATA):
+            for p in glob_files(os.path.join(glob.escape(root), "opencode", "*.db")):
                 out.append(("opencode", p))
         return out
 
@@ -1359,9 +1409,9 @@ class OpenCodeAdapter(Adapter):
         token_cols = {"tokens_input", "tokens_output", "tokens_reasoning",
                       "tokens_cache_read", "tokens_cache_write"}
         if token_cols & cols:
-            sql = ("SELECT * FROM session WHERE COALESCE(tokens_input,0)+COALESCE(tokens_output,0)"
-                   "+COALESCE(tokens_reasoning,0)+COALESCE(tokens_cache_read,0)"
-                   "+COALESCE(tokens_cache_write,0) > 0")
+            selected = sorted(cols & (token_cols | {"id", "model", "cost", "time_created", "directory"}))
+            counts = "+".join("COALESCE(" + col + ",0)" for col in sorted(cols & token_cols))
+            sql = "SELECT " + ",".join(selected) + " FROM session WHERE " + counts + " > 0"
             for row in con.execute(sql):
                 r = dict(row)
                 model = r.get("model") or ""
@@ -1383,17 +1433,18 @@ class OpenCodeAdapter(Adapter):
                     cost_value = 0.0
                 # A zero cost from the client is "unknown", not a real bill.
                 actual = raw_cost is not None and cost_value > 0
-                cost = cost_value if actual else estimate_cost(model, inp, out, cr, cw)
+                cost = cost_value if actual else estimate_cost(model, inp, out, cr, cw, rs)
                 recs.append(UsageRecord(
                     tool=self.id, ts=to_epoch(r.get("time_created")),
                     model=str(model or label), project=norm_project(r.get("directory") or ""),
                     session=r.get("id") or "", input=inp, output=out, cache_read=cr,
                     cache_write=cw, reasoning=rs, cost=cost, src=db,
                     cost_kind="actual" if actual else ("estimated" if cost else "unknown"),
-                    extra={"title": r.get("title") or "", "engine": label},
+                    extra={"engine": label},
                 ))
             return recs
         # 没有 token 列 → 退化为解析 message.data
+        projects = dict(con.execute("SELECT id,directory FROM session")) if {"id", "directory"} <= cols else {}
         for row in con.execute("SELECT data, time_created, session_id, id FROM message"):
             raw = row[0]
             if not raw or "token" not in raw.lower():
@@ -1401,7 +1452,9 @@ class OpenCodeAdapter(Adapter):
             o = safe_json(raw)
             if not isinstance(o, dict):
                 continue
-            t = first_nested(o, {"tokens", "usage"})
+            if o.get("role") and o.get("role") != "assistant":
+                continue
+            t = o.get("tokens") or o.get("usage")
             if not isinstance(t, dict):
                 continue
             inp = _i(dig(t, "input", "prompt_tokens", "tokens_input", default=0))
@@ -1413,11 +1466,12 @@ class OpenCodeAdapter(Adapter):
                 continue
             model = str(dig(o, "modelID", "model.id", "model", default=label))
             recs.append(UsageRecord(
-                tool=self.id, ts=to_epoch(row[1]), model=model, project="",
+                tool=self.id, ts=to_epoch(row[1]), model=model,
+                project=norm_project(dig(o, "path.cwd") or projects.get(row[2]) or ""),
                 session=row[2] or "", input=inp, output=out, cache_read=cr,
                 cache_write=cw, reasoning=rs,
-                cost=estimate_cost(model, inp, out, cr, cw), src=db,
-                cost_kind="estimated" if estimate_cost(model, inp, out, cr, cw) else "unknown",
+                cost=estimate_cost(model, inp, out, cr, cw, rs), src=db,
+                event_id=stable_event_id(self.id, db, row[2], row[3], o),
                 extra={"engine": label},
             ))
         return recs
@@ -2295,6 +2349,12 @@ class ClineFamilyAdapter(Adapter):
     )
     HOSTS = ("Code", "Code - Insiders", "Cursor", "Trae", "Trae CN", "Windsurf", "VSCodium")
 
+    _METADATA = ("task_metadata.json", "api_conversation_history.json")
+
+    def cache_dependencies(self, path):
+        # Include missing paths: the metadata may arrive later.
+        return tuple(os.path.join(os.path.dirname(path), name) for name in self._METADATA)
+
     def enumerate(self):
         out = []
         for host in self.HOSTS:
@@ -2315,8 +2375,7 @@ class ClineFamilyAdapter(Adapter):
         # 任务级元信息
         task_dir = os.path.dirname(path)
         model, cwd = "", ""
-        for name in ("task_metadata.json", "api_conversation_history.json"):
-            fp = os.path.join(task_dir, name)
+        for fp in self.cache_dependencies(path):
             if os.path.exists(fp):
                 try:
                     with open(fp, encoding="utf-8", errors="replace") as fh:
@@ -2992,6 +3051,44 @@ RX_TS = re.compile(
     r'"(?:timestamp|created|created_at|time|ts|date|updatedAt)"\s*:\s*"?([0-9T:\-\.\+Z ]{10,32})"?')
 
 
+def _api_charge(fields, usage=None, inherited_currency=""):
+    """Only a dollar-specific field or an explicit USD unit establishes a charge.
+
+    Keep the original amount for local inspection. Never apply today's
+    exchange rate to a historical charge or count ambiguous units as USD.
+    """
+    usage = usage or {}
+    units = {str(item).strip().upper() for item in (
+        fields.get("currency"), fields.get("cost_currency"), fields.get("costCurrency"),
+        usage.get("currency"), usage.get("cost_currency"), inherited_currency) if item}
+    currency = next(iter(units)) if len(units) == 1 else "CONFLICT" if units else ""
+    for key in ("cost_usd", "costUSD", "costusd", "cost", "actual_cost"):
+        raw = fields.get(key)
+        if raw is None or raw == "":
+            raw = usage.get(key)
+        if raw is None or raw == "":
+            continue
+        if isinstance(raw, dict):
+            # A cost breakdown alone is not a single reported charge.
+            nested = raw.get("currency")
+            if nested:
+                nested = str(nested).strip().upper()
+                currency = nested if not currency or nested == currency else "CONFLICT"
+            raw = raw.get("total")
+            if raw is None:
+                continue
+        if isinstance(raw, (bool, dict, list)):
+            return None, {"reported_currency": "UNCONFIRMED"}
+        amount = float(raw)
+        if not 0 <= amount <= MAX_USAGE_COST:
+            raise ValueError("invalid API charge")
+        if currency == "USD" or (not currency and key in ("cost_usd", "costUSD", "costusd")):
+            return amount, {}
+        unit = currency if re.fullmatch(r"[A-Z]{2,12}", currency) else "UNCONFIRMED"
+        return None, {"reported_cost": amount, "reported_currency": unit}
+    return None, {}
+
+
 class ApiLogAdapter(Adapter):
     id = "api-log"
     name = "大模型 API 调用日志"
@@ -3090,10 +3187,10 @@ class ApiLogAdapter(Adapter):
             if line.strip():
                 yield from self._from_object(json.loads(line), path)
 
-    def _from_object(self, obj, path, inherited_model="", inherited_ts=0):
+    def _from_object(self, obj, path, inherited_model="", inherited_ts=0, inherited_currency=""):
         if isinstance(obj, list):
             for child in obj:
-                yield from self._from_object(child, path, inherited_model, inherited_ts)
+                yield from self._from_object(child, path, inherited_model, inherited_ts, inherited_currency)
             return
         if not isinstance(obj, dict):
             return
@@ -3131,9 +3228,9 @@ class ApiLogAdapter(Adapter):
             inp = raw_input - cr if openai else raw_input
             if inp + out + cr + cw + reasoning > 0:
                 name = model or os.path.basename(path)
-                raw_cost = dig(obj, "cost_usd", "costUSD", "cost", default=None)
+                raw_cost, pending = _api_charge(obj, usage, inherited_currency)
                 actual = raw_cost is not None
-                cost = float(raw_cost) if actual else (0.0 if local else estimate_cost(name, inp, out, cr, cw, reasoning))
+                cost = raw_cost if actual else (0.0 if local or pending else estimate_cost(name, inp, out, cr, cw, reasoning))
                 project = str(dig(obj, "project", "project_name", "projectName", "metadata.project", "cwd", default="") or "")
                 session = str(dig(obj, "session_id", "sessionId", "session", "conversation_id", "conversationId", default="") or "")
                 request_id = str(dig(obj, "request_id", "requestId", "id", "uuid", default="") or "")
@@ -3142,9 +3239,9 @@ class ApiLogAdapter(Adapter):
                     project=norm_project(project), session=session,
                     input=inp, output=out, cache_read=cr, cache_write=cw, reasoning=reasoning,
                     cost=cost, src=path, event_id=event_id,
-                    cost_kind=("actual" if actual else "free" if local else "estimated" if cost else "unknown"),
-                    cost_source="source-report" if actual else "local-inference" if local else "price-table",
-                    extra={"file": os.path.basename(path), "style":"local-eval" if local else "openai" if openai else "anthropic",
+                    cost_kind=("unknown" if pending else "actual" if actual else "free" if local else "estimated" if cost else "unknown"),
+                    cost_source="currency-unconfirmed" if pending else "source-report" if actual else "local-inference" if local else "price-table",
+                    extra={**pending, "file": os.path.basename(path), "style":"local-eval" if local else "openai" if openai else "anthropic",
                            "request_id": request_id, "raw_input_tokens":raw_input,
                            "actual_cost": raw_cost if actual else None,
                            "project": project, "session": session,
@@ -3154,7 +3251,7 @@ class ApiLogAdapter(Adapter):
         # prompt/message text and mistake quoted examples for billed calls.
         for key in ("response", "data", "result", "records", "events", "responses"):
             if isinstance(obj.get(key), (dict, list)):
-                yield from self._from_object(obj[key], path, model, ts)
+                yield from self._from_object(obj[key], path, model, ts, obj.get("currency") or inherited_currency)
 
     def _parse_csv(self, path):
         try:
@@ -3176,7 +3273,6 @@ class ApiLogAdapter(Adapter):
             pcj = next((norm[k] for k in ("project", "project_name", "cwd") if k in norm), None)
             sc = next((norm[k] for k in ("session", "session_id", "conversation_id") if k in norm), None)
             ic = next((norm[k] for k in ("id", "request_id", "requestid", "uuid") if k in norm), None)
-            costc = next((norm[k] for k in ("cost_usd", "costusd", "cost", "actual_cost") if k in norm), None)
             if not pc and not cc:
                 return
             for row in rd:
@@ -3201,9 +3297,9 @@ class ApiLogAdapter(Adapter):
                 project = str(row.get(pcj) or "") if pcj else ""
                 session = str(row.get(sc) or "") if sc else ""
                 request_id = str(row.get(ic) or "") if ic else ""
-                actual_raw = row.get(costc) if costc else None
+                actual_raw, pending = _api_charge({key: row.get(col) for key, col in norm.items()})
                 actual = actual_raw not in (None, "")
-                cost = float(actual_raw) if actual else estimate_cost(str(model), inp, out, cr, cw, reasoning)
+                cost = actual_raw if actual else 0.0 if pending else estimate_cost(str(model), inp, out, cr, cw, reasoning)
                 event_id = stable_event_id(self.id, path, session or project, request_id, dict(row))
                 yield UsageRecord(
                     tool=self.id, ts=to_epoch(row.get(tc)) if tc else 0,
@@ -3211,8 +3307,8 @@ class ApiLogAdapter(Adapter):
                     input=inp, output=out, cache_read=cr, cache_write=cw, reasoning=reasoning,
                     cost=cost, src=path, event_id=event_id,
                     cost_kind="actual" if actual else ("estimated" if cost else "unknown"),
-                    cost_source="source-report" if actual else "price-table",
-                    extra={"file": os.path.basename(path), "csv": True,
+                    cost_source="currency-unconfirmed" if pending else "source-report" if actual else "price-table",
+                    extra={**pending, "file": os.path.basename(path), "csv": True,
                            "request_id": request_id, "actual_cost": actual_raw if actual else None,
                            "project": project, "session": session,
                            "cache_read": cr, "cache_write": cw, "reasoning": reasoning},
@@ -3693,10 +3789,10 @@ class PiAdapter(Adapter):
     INCREMENTAL_JSONL = True
 
     def enumerate(self):
-        return glob_files(os.path.join(HOME, ".pi", "agent", "sessions", "**", "*.jsonl"))
+        return glob_files(os.path.join(glob.escape(self.home_dir(".pi/agent", "PI_CODING_AGENT_DIR")), "sessions", "**", "*.jsonl"))
 
     def probe(self):
-        path = os.path.join(HOME, ".pi", "agent")
+        path = self.home_dir(".pi/agent", "PI_CODING_AGENT_DIR")
         return os.path.isdir(path), path
 
     def parse(self, path):
@@ -3820,6 +3916,180 @@ class GooseAdapter(Adapter):
             extra={"quality": "aggregate" if aggregate else "exact", "request_id": request})
 
 
+class QwenCodeAdapter(Adapter):
+    id, name, vendor = "qwen-code", "Qwen Code", "Alibaba"
+    color, glyph = "#615ced", "Q"
+    homepage = "https://github.com/QwenLM/qwen-code"
+    detail = "读取 ~/.qwen/projects 和旧版 tmp 下的助手用量，缓存命中从输入中扣除"
+    INCREMENTAL_JSONL = True
+
+    def enumerate(self):
+        home = glob.escape(self.home_dir(".qwen", "QWEN_HOME"))
+        current = glob_files(os.path.join(home, "projects", "*", "chats", "*.jsonl"))
+        names = {os.path.basename(p) for p in current}
+        return current + [p for p in glob_files(os.path.join(home, "tmp", "*", "chats", "*.jsonl"))
+                          if os.path.basename(p) not in names]
+
+    def parse(self, path):
+        yield from self.parse_lines(path, iter_lines(path), {})
+
+    def parse_lines(self, path, lines, state):
+        for line in lines:
+            if '"usageMetadata"' not in line:
+                continue
+            obj = json.loads(line)
+            if not isinstance(obj, dict) or obj.get("type") != "assistant":
+                continue
+            usage = obj.get("usageMetadata")
+            if not isinstance(usage, dict):
+                continue
+            prompt = _i(usage.get("promptTokenCount"))
+            cached = _i(usage.get("cachedContentTokenCount"))
+            out = _i(usage.get("candidatesTokenCount"))
+            reasoning = _i(usage.get("thoughtsTokenCount"))
+            total = _i(usage.get("totalTokenCount"))
+            # OpenAI-compatible backends sometimes include thoughts in candidates.
+            if total and total == prompt + out and reasoning <= out:
+                out -= reasoning
+            if cached > prompt:
+                raise ValueError("Qwen cache exceeds reported input")
+            if prompt + out + reasoning <= 0:
+                continue
+            model = str(obj.get("model") or "")
+            session = str(obj.get("sessionId") or Path(path).stem)
+            uid = str(obj.get("uuid") or "")
+            yield UsageRecord(tool=self.id, ts=to_epoch(obj.get("timestamp")), model=model,
+                session=session, project=norm_project(obj.get("cwd") or ""), input=prompt-cached,
+                cache_read=cached, output=out, reasoning=reasoning, src=path,
+                cost=estimate_cost(model, prompt-cached, out, cached, 0, reasoning),
+                event_id=stable_event_id(self.id, path, session, uid, obj), extra={"request_id": uid})
+
+
+class HermesAdapter(Adapter):
+    id, name, vendor = "hermes", "Hermes Agent", "Nous Research"
+    color, glyph, QUALITY = "#b77635", "H", "aggregate"
+    homepage = "https://github.com/NousResearch/hermes-agent"
+    detail = "只读 state.db 的 sessions 累计量，按会话开始日归集。实付和来源估算分列"
+
+    def enumerate(self):
+        home = glob.escape(self.home_dir(".hermes", "HERMES_HOME"))
+        return glob_files(os.path.join(home, "state.db"), os.path.join(home, "profiles", "*", "state.db"))
+
+    def scan_db(self, path):
+        with contextlib.closing(source_connection(path)) as con:
+            con.row_factory = sqlite3.Row
+            cols = {row[1] for row in con.execute("PRAGMA table_info(sessions)")}
+            required = {"id", "started_at", "input_tokens", "output_tokens"}
+            if not required <= cols:
+                raise ValueError("Hermes sessions schema has no usage totals")
+            optional = {"cwd", "git_repo_root", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens",
+                        "model", "api_call_count", "actual_cost_usd", "estimated_cost_usd"}
+            for row in con.execute("SELECT " + ",".join(sorted(required | (optional & cols))) + " FROM sessions"):
+                r = dict(row)
+                inp, out, cr, cw, think = (_i(r.get(k + "_tokens")) for k in
+                                            ("input", "output", "cache_read", "cache_write", "reasoning"))
+                if not inp + out + cr + cw:
+                    continue
+                think = min(out, think)
+                model = str(r.get("model") or "")
+                if r.get("actual_cost_usd") is not None:
+                    cost, kind, source = float(r["actual_cost_usd"]), "actual", "source-report"
+                elif r.get("estimated_cost_usd"):
+                    cost, kind, source = float(r["estimated_cost_usd"]), "estimated", "source-estimate"
+                else:
+                    cost = estimate_cost(model, inp, out-think, cr, cw, think)
+                    kind, source = ("estimated", "price-table") if cost else ("unknown", "unpriced")
+                yield UsageRecord(tool=self.id, ts=to_epoch(r["started_at"]), model=model,
+                    session=str(r["id"]), project=norm_project(r.get("git_repo_root") or r.get("cwd") or ""),
+                    input=inp, output=out-think, cache_read=cr, cache_write=cw, reasoning=think, src=path,
+                    cost=cost, cost_kind=kind, cost_source=source, requests=max(1, _i(r.get("api_call_count"))),
+                    event_id=stable_event_id(self.id, path, "session", r["id"]))
+
+
+class KiloCliAdapter(OpenCodeAdapter):
+    id, name, vendor = "kilo-cli", "Kilo CLI", "Kilo"
+    color, glyph = "#b9991b", "K"
+    homepage = "https://kilo.ai"
+    detail = "读取 Kilo CLI 的 kilo.db，优先使用会话汇总，兼容消息级记录。插件记录由 Cline 系列采集"
+
+    def _dbs(self):
+        data = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share")
+        root = os.path.join(data, "kilo")
+        override = os.environ.get("KILO_DB")
+        if override:
+            p = os.path.join(root, override)
+            return [("kilo", p)] if os.path.isfile(p) else []
+        return [("kilo", p) for p in glob_files(os.path.join(glob.escape(root), "kilo.db"),
+                                                os.path.join(glob.escape(root), "kilo-*.db"))]
+
+    @staticmethod
+    def _label(path):
+        return "kilo"
+
+    def scan_db(self, path, label=None):
+        for row in super().scan_db(path, label):
+            # OpenCode-derived clients calculate this from model rates, not an invoice.
+            if row.cost_kind == "actual":
+                row.cost_kind, row.cost_source = "estimated", "source-estimate"
+            yield row
+
+
+class OpenClawAdapter(PiAdapter):
+    id, name, vendor = "openclaw", "OpenClaw", "OpenClaw"
+    color, glyph = "#d44f42", "O"
+    homepage = "https://docs.openclaw.ai/concepts/session"
+    detail = "每个代理优先读取 SQLite 会话事件，否则读取旧版 JSONL。冷存档不计入，费用为估算"
+    QUALITY = "aggregate"
+
+    def enumerate(self):
+        home = self.home_dir(".openclaw", "OPENCLAW_STATE_DIR")
+        files = []
+        for folder in glob.glob(os.path.join(glob.escape(home), "agents", "*")):
+            db = os.path.join(folder, "agent", "openclaw-agent.sqlite")
+            if os.path.isfile(db):
+                files.append(db)
+            else:
+                files.extend(glob_files(os.path.join(glob.escape(folder), "sessions", "*.jsonl")))
+        return files
+
+    def probe(self):
+        path = self.home_dir(".openclaw", "OPENCLAW_STATE_DIR")
+        return os.path.isdir(path), path
+
+    def parse_lines(self, path, lines, state):
+        for row in super().parse_lines(path, lines, state):
+            if row.cost_kind == "actual":
+                if row.cost > 0:
+                    row.cost_kind, row.cost_source = "estimated", "source-estimate"
+                else:
+                    row.cost = estimate_cost(row.model, row.input, row.output, row.cache_read, row.cache_write, row.reasoning)
+                    row.cost_kind, row.cost_source = ("estimated", "price-table") if row.cost else ("unknown", "unpriced")
+            yield row
+
+    def scan_db(self, path):
+        with contextlib.closing(source_connection(path)) as con:
+            cols = {row[1] for row in con.execute("PRAGMA table_info(transcript_events)")}
+            if not {"event_json", "session_id", "seq"} <= cols:
+                raise ValueError("OpenClaw transcript_events schema unavailable")
+            compressed = {"event_zstd", "event_utf8_bytes"} <= cols
+            payload = "event_zstd,event_utf8_bytes" if compressed else "NULL,NULL"
+            sql = "SELECT session_id,event_json," + payload + " FROM transcript_events ORDER BY session_id,seq"
+            previous, state = None, {}
+            for session, raw, blob, size in con.execute(sql):
+                if session != previous:
+                    previous, state = session, {"session": str(session)}
+                if raw is None and blob is None:
+                    continue  # Cold payload is not available locally.
+                if raw is None:
+                    if not _zstandard or not isinstance(size, int) or not (0 < size <= 4194304 and len(blob) <= 4194304):
+                        raise ValueError("Unsupported OpenClaw transcript payload")
+                    with _zstandard.ZstdDecompressor(max_window_size=8192).stream_reader(io.BytesIO(blob)) as stream:
+                        raw = stream.read(size + 1)
+                    if len(raw) != size:
+                        raise ValueError("Invalid OpenClaw transcript size")
+                yield from self.parse_lines(path, [raw], state)
+
+
 class ImportedAdapter(Adapter):
     id = "imported"
     name = "导入的用量"
@@ -3862,6 +4132,10 @@ ADAPTER_CLASSES = [
     CopilotAdapter,
     CopilotCliAdapter,
     PiAdapter,
+    QwenCodeAdapter,
+    KiloCliAdapter,
+    OpenClawAdapter,
+    HermesAdapter,
     GooseAdapter,
     LMStudioAdapter,
     OllamaAdapter,
@@ -3926,6 +4200,10 @@ VENDOR_EN = {
 }
 
 ADAPTER_DETAIL_EN = {
+    "qwen-code": "Assistant usageMetadata from Qwen Code projects and legacy tmp logs. Cached prompt tokens are separated.",
+    "kilo-cli": "Reads kilo.db session totals or legacy messages, independently of the Cline-family extension.",
+    "hermes": "Reads state.db session totals by start date. Source estimates and reported USD charges are distinct.",
+    "openclaw": "Per-agent SQLite transcript events or legacy JSONL. Cold archives excluded. Costs are estimates.",
     "imported": "User-selected CSV / JSON / JSONL imports. Only accounting fields are retained; prompts and credentials are discarded.",
     "copilot-cli": "Reads per-model session.shutdown totals in ~/.copilot/session-state/*/events.jsonl. Running sessions may not yet contain usage. Premium requests are not USD fees.",
     "pi": "Reads reported usage and cost from assistant, usage, compaction and branch_summary entries in ~/.pi/agent/sessions/**/*.jsonl.",

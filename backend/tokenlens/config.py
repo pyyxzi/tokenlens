@@ -12,7 +12,7 @@ import copy
 
 APP_NAME = "TokenLens"
 APP_TAGLINE = "LOCAL TOKEN ANALYTICS"
-APP_VERSION = "1.2.7"
+APP_VERSION = "1.5.0"
 
 HOME = os.path.expanduser("~")
 _LOG = logging.getLogger("tokenlens.config")
@@ -31,13 +31,15 @@ DEFAULTS = {
     # 深色: dark/ocean/neon；浅色: light/mint/solar/ink；auto=跟随系统
     # 默认薄荷（清爽浅色，适合长时间阅读与数据浏览）。
     "theme": "mint",
-    "font": "system",             # system / humanist / serif / mono / classic / rounded
+    "font": "system",             # system = Consolas + Microsoft YaHei UI (local), sans = former UI font
     "density": "compact",          # compact / comfortable / spacious
     "language": "zh-CN",            # zh-CN / en-US
     "range": "30d",
     "codex_quick": False,        # True = 只读 thread 汇总表，跳过 rollout 明细（更快）
     "max_file_mb": 400,          # 单文件解析上限
     "workers": 8,                # 并行解析线程：zstd 解压与文件 IO 释放 GIL，8 线程显著快于 4（可在设置中调 1-32）
+    "retain_history": False,
+    "source_homes": {},
     "api_log_roots": [],         # 自定义 API 日志目录
     "usd_to_cny": 7.20,
     "display_currency": "auto",  # display only; amounts remain USD in storage
@@ -66,14 +68,11 @@ DEFAULTS = {
     "nav_sources": True,
     "nav_manage": True,
     "nav_assistant": True,
-    # ---- 提示词优化 ----
-    "pl_enabled": True,          # 关闭后隐藏「提示词优化」入口与工作区
+    # Legacy profile options are kept for existing configurations.
     "pl_max_tokens": 1024,       # 改写结果的生成上限
     "pl_show_thinking": False,   # 是否在界面上展示模型思考过程
     "ai_hedge_enabled": False,  # extra requests are opt-in and accounted separately
     "ai_warmup_enabled": False,
-    # ---- AI 智商检测 ----
-    "iq_enabled": True,          # 关闭后隐藏「AI 智商检测」入口与题板
 }
 
 
@@ -82,7 +81,7 @@ DEFAULTS = {
 # the API follow the same rules.
 ENUMS = {
     "theme": {"dark", "light", "mint", "ocean", "auto", "neon", "solar", "ink"},
-    "font": {"system", "humanist", "serif", "mono", "classic", "rounded"},
+    "font": {"system", "sans", "humanist", "serif", "mono", "classic", "rounded"},
     "density": {"compact", "comfortable", "spacious"},
     "language": {"zh-CN", "en-US"},
     "range": {"today", "1d", "7d", "30d", "90d", "180d", "365d", "ytd", "all"},
@@ -147,8 +146,8 @@ def validate_patch(mapping: dict):
                 errors[key] = "must be one of: " + ", ".join(sorted(ENUMS[key]))
             else:
                 clean[key] = value
-        elif key in ("codex_quick", "scan_on_start", "big_lib_mode", "pl_show_thinking",
-                     "pl_enabled", "iq_enabled", "ai_hedge_enabled", "ai_warmup_enabled",
+        elif key in ("retain_history", "codex_quick", "scan_on_start", "big_lib_mode", "pl_show_thinking",
+                     "ai_hedge_enabled", "ai_warmup_enabled",
                      "nav_insights", "nav_tools", "nav_models", "nav_projects",
                      "nav_sessions", "nav_sources", "nav_manage", "nav_assistant"):
             if not isinstance(value, bool):
@@ -193,6 +192,14 @@ def validate_patch(mapping: dict):
                 errors[key] = "must be an integer between 0 and 1440"
             else:
                 clean[key] = int(value)
+        elif key == "source_homes":
+            supported = {"claude-code", "codex", "gemini-cli", "pi", "qwen-code", "hermes", "openclaw"}
+            if not isinstance(value, dict) or set(value) - supported or any(
+                    not isinstance(p, str) or not os.path.isabs(p.strip()) or len(p) > 1024
+                    or any(ord(ch) < 32 or ch in "*?" for ch in p) for p in value.values()):
+                errors[key] = "Use absolute directories without wildcards"
+            else:
+                clean[key] = {k: os.path.normpath(p.strip()) for k, p in value.items()}
         elif key in ("api_log_roots", "exclude_tools"):
             if not isinstance(value, list) or len(value) > 200 \
                     or any(not isinstance(item, str) or len(item) > 1024 for item in value):

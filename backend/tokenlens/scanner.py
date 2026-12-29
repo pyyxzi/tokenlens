@@ -168,23 +168,35 @@ class Scanner:
             self._thread.join(timeout)
         return not self.state.running
 
-    def _reconcile_codex_mode(self):
-        """Drop the other Codex representation when the scan mode changes.
+    @staticmethod
+    def _codex_mode(path):
+        # Also works for pre-1.2.7 indexes with no mode marker or mixed data.
+        return "quick" if path.lower().endswith((".db", ".sqlite", ".sqlite3")) else "full"
 
-        Quick mode stores one aggregate row per thread from ``state_*.sqlite``;
-        full mode stores per-call rollout rows. They describe the same usage,
-        so switching modes must replace the previous representation instead of
-        stacking the two (rollout rows + aggregate rows = ~2x tokens).
-        """
-        if not any(ad.id == "codex" for ad in self.adapters):
-            return
-        mode = "quick" if self.cfg.get("codex_quick") else "full"
-        previous = self.store.kv_get("codex_scan_mode")
-        if previous == mode:
-            return
-        if previous:
-            self.store.purge_tool("codex")
-        self.store.kv_set("codex_scan_mode", mode)
+    def _publish_codex(self, mode, paths, prepared, save_result):
+        """Retire the previous representation only after the target validates."""
+        st = self.state
+        counters = ("parsed_files", "bytes_new", "bytes_read", "parsed_bytes",
+                    "verification_bytes", "pending_bytes", "appended_files", "appended_records", "records")
+        before = {key: getattr(st, key) for key in counters}
+        try:
+            with self.store.locked(), self.store._transaction():
+                for args in prepared:
+                    save_result(*args)
+                    plan = args[-1]
+                    if isinstance(plan, JsonlPlan) and plan.pending_bytes:
+                        raise ValueError("日志仍在写入，请稍后再试")
+                self.store.drop_missing_files_for_tool(paths, "codex")
+                if not self.store.query_one("SELECT 1 AS found FROM records WHERE tool='codex' LIMIT 1"):
+                    raise ValueError("目标模式没有可用记录，已保留上次结果")
+                self.store.kv_set("codex_scan_mode", mode)
+                if st.cancel_requested:
+                    raise _ScanCancelled()
+        except BaseException:
+            with st.lock:
+                for key, value in before.items():
+                    setattr(st, key, value)
+            raise
 
     # ------------------------------------------------------------------
     def _run(self, force: bool, source_id: str = "", initialized: bool = False):
@@ -192,7 +204,9 @@ class Scanner:
         scan_started_at = now_ts()
         if not initialized:
             self._begin_state(source_id)
-        dependent_writes = []
+        dependent_writes, codex_writes = [], []
+        migrations = {}
+        home_choices = dict(self.cfg.get("source_homes") or {})
         try:
             if st.cancel_requested:
                 raise _ScanCancelled()
@@ -201,9 +215,22 @@ class Scanner:
                              if a.id not in exclude and (not source_id or a.id == source_id)]
             if source_id and not self.adapters:
                 raise ValueError("unknown or excluded source: " + source_id)
-            self._reconcile_codex_mode()
+            mode = "quick" if self.cfg.get("codex_quick") else "full"
+            # Freeze this choice for the whole scan even if preferences change.
+            for ad in self.adapters:
+                if ad.id == "codex":
+                    ad.cfg = {"codex_quick": mode == "quick", "source_homes": home_choices}
             previous = {r["id"]: r for r in self.store.list_sources()}
             known_files = self.store.query("SELECT path,tool FROM files")
+            indexed_by_tool = {}
+            for item in known_files:
+                indexed_by_tool.setdefault(item["tool"], []).append(item)
+            codex_files = indexed_by_tool.get("codex", [])
+            switching = any(self._codex_mode(r["path"]) != mode for r in codex_files)
+            if switching:
+                for ad in self.adapters:
+                    if ad.id == "codex":
+                        ad.validate_rollouts = True
             reports, alive, complete, candidates = {}, {}, set(), []
             owners = {}
             st.say("正在枚举数据源…")
@@ -225,7 +252,12 @@ class Scanner:
                 alive[ad.id] = set()
                 try:
                     files = list(dict.fromkeys(os.path.abspath(p) for p in ad.enumerate()))
-                    indexed = [r for r in known_files if r["tool"] == ad.id]
+                    indexed = indexed_by_tool.get(ad.id, [])
+                    if ad.id == "codex":
+                        indexed = [r for r in indexed if self._codex_mode(r["path"]) == mode]
+                        if not files and (switching or mode == "quick"):
+                            raise ValueError("未找到 Codex " + ("快速模式数据库" if mode == "quick" else "会话日志")
+                                             + "，请检查目录或切回原模式")
                     volume_missing = False
                     # An inaccessible directory can look empty to glob(). Existing
                     # previously-indexed files must not be interpreted as deletion.
@@ -242,7 +274,39 @@ class Scanner:
                     else:
                         fail(ad, "file limit reached; discovery is incomplete and history was retained")
                     listed = set(files)
+                    # Retire intentionally superseded representations only in a
+                    # transaction with their verified replacements. Otherwise
+                    # discovery would keep counting both old JSONL and new DB.
+                    retired = {}
+                    home = home_choices.get(ad.id, "")
+                    prior_home = self.store.kv_get("home:" + ad.id)
+                    if indexed and home != prior_home:
+                        if not files:
+                            raise ValueError("新目录未发现日志，保留原索引")
+                        retired = {r["path"]: None for r in indexed if r["path"] not in listed}
+                    elif ad.id in ("qwen-code", "openclaw", "gemini-cli", "codex"):
+                        by_name = {os.path.basename(f):f for f in files}
+                        for r in indexed:
+                            old = r["path"]
+                            if old in listed:
+                                continue
+                            if ad.id == "openclaw" and old.endswith(".jsonl"):
+                                new = os.path.join(os.path.dirname(os.path.dirname(old)), "agent", "openclaw-agent.sqlite")
+                            elif ad.id == "qwen-code":
+                                new = by_name.get(os.path.basename(old))
+                            elif ad.id == "gemini-cli" and old.endswith(".json"):
+                                new = old + "l"
+                            elif ad.id == "codex" and mode == "quick" and not switching:
+                                new = files[0] if files else None
+                            else:
+                                continue
+                            if new in listed:
+                                retired[old] = new
+                    if retired and not (ad.id == "codex" and switching):
+                        migrations[ad.id] = (retired, [])
                     for known in indexed:
+                        if known["path"] in retired:
+                            continue
                         if known["path"] in listed:
                             continue
                         try:
@@ -269,7 +333,7 @@ class Scanner:
                             if not os.path.isfile(path):
                                 continue
                             deps = ad.cache_dependencies(path) if hasattr(ad, "cache_dependencies") else ()
-                            fingerprint = A.file_fingerprint(path, deps)
+                            fingerprint = A.file_fingerprint(path, deps, adapter=ad, stat=stat)
                             candidates.append((ad, path, stat.st_size, stat.st_mtime, fingerprint))
                             info["files"] += 1
                             info["size"] += stat.st_size
@@ -369,7 +433,7 @@ class Scanner:
                     if issues:
                         raise ValueError("%d malformed usage record(s); previous snapshot retained" % len(issues))
                     deps = ad.cache_dependencies(path) if hasattr(ad, "cache_dependencies") else ()
-                    if A.file_fingerprint(path, deps) != fingerprint:
+                    if A.file_fingerprint(path, deps, adapter=ad) != fingerprint:
                         # A live application database is expected to change
                         # while we read it. Failing the whole file would drop
                         # its usage until the next scan; the stored fingerprint
@@ -410,7 +474,11 @@ class Scanner:
                             records = None
                             try:
                                 records = fut.result()
-                                if ad.id == "claude-desktop":
+                                if ad.id == "codex" and switching:
+                                    codex_writes.append((ad, path, size, mtime, fingerprint, records))
+                                elif ad.id in migrations:
+                                    migrations[ad.id][1].append((ad, path, size, mtime, fingerprint, records))
+                                elif ad.id == "claude-desktop":
                                     dependent_writes.append((ad, path, size, mtime, fingerprint, records))
                                 else:
                                     save_result(ad, path, size, mtime, fingerprint, records)
@@ -419,7 +487,8 @@ class Scanner:
                                     raise _ScanCancelled() from exc
                                 fail(ad, "parse failed (%s): %s" % (os.path.basename(path), exc))
                             finally:
-                                if records is not None and ad.id != "claude-desktop" and hasattr(records, "close"):
+                                if records is not None and ad.id not in migrations and ad.id != "claude-desktop" and not (
+                                        ad.id == "codex" and switching) and hasattr(records, "close"):
                                     records.close()
                                 with st.lock:
                                     st.done += 1
@@ -437,6 +506,42 @@ class Scanner:
                                 result.close()
             if st.cancel_requested:
                 raise _ScanCancelled()
+            if "codex" in complete and not reports["codex"]["errors"]:
+                if switching:
+                    try:
+                        self._publish_codex(mode, alive["codex"], codex_writes, save_result)
+                    except Exception as exc:
+                        if st.cancel_requested or isinstance(exc, (_ScanCancelled, InterruptedError)):
+                            raise _ScanCancelled() from exc
+                        fail(next(a for a in self.adapters if a.id == "codex"), "模式切换失败：" + str(exc))
+                elif alive["codex"] and self.store.kv_get("codex_scan_mode") != mode:
+                    self.store.kv_set("codex_scan_mode", mode)
+            for ad in self.adapters:
+                if ad.id not in migrations or ad.id not in complete or reports[ad.id]["errors"]:
+                    continue
+                retired, writes = migrations[ad.id]
+                before = st.parsed_files, st.bytes_new, st.records
+                try:
+                    with self.store.locked(), self.store._transaction():
+                        for args in writes:
+                            save_result(*args)
+                            if isinstance(args[-1], JsonlPlan) and args[-1].pending_bytes:
+                                raise ValueError("新日志正在写入，请稍后重试")
+                        for new in set(retired.values()) - {None}:
+                            if not self.store.known_records(new):
+                                raise ValueError("新日志无可用记录，保留旧版本")
+                        keep = alive[ad.id] | {r["path"] for r in known_files
+                                              if r["tool"] == ad.id and r["path"] not in retired}
+                        self.store.drop_missing_files_for_tool(keep, ad.id)
+                        if not self.store.query_one("SELECT 1 found FROM records WHERE tool=? LIMIT 1", (ad.id,)):
+                            raise ValueError("新目录无可用记录，保留原索引")
+                        if st.cancel_requested:
+                            raise _ScanCancelled()
+                except Exception as exc:
+                    if st.cancel_requested or isinstance(exc, _ScanCancelled):
+                        raise _ScanCancelled() from exc
+                    st.parsed_files, st.bytes_new, st.records = before
+                    fail(ad, "source migration failed: " + str(exc))
             if dependent_writes and not reports["claude-desktop"]["errors"]:
                 before = st.parsed_files, st.bytes_new, st.records
                 try:
@@ -459,11 +564,17 @@ class Scanner:
                         self._side[ad.id] = ad.side_stats()
                     except Exception as exc:
                         fail(ad, "additional metrics failed: " + str(exc))
+                if (ad.id in complete and not info["errors"] and info["files"]
+                        and self.store.kv_get("home:" + ad.id) != home_choices.get(ad.id, "")):
+                    self.store.kv_set("home:" + ad.id, home_choices.get(ad.id, ""))
                 # Imported files are application-owned history. A concurrent
                 # import may be published after discovery; never prune it from
                 # the index using an older enumeration snapshot.
-                if ad.id in complete and not info["errors"] and ad.id != "imported":
-                    self.store.drop_missing_files_for_tool(alive[ad.id], ad.id)
+                if (ad.id in complete and not info["errors"] and ad.id != "imported"
+                        and not (ad.id == "codex" and switching)
+                        and any(r["path"] not in alive[ad.id] for r in indexed_by_tool.get(ad.id, ()))):
+                    self.store.drop_missing_files_for_tool(alive[ad.id], ad.id,
+                                                           archive=bool(self.cfg.get("retain_history")))
             self.store.maybe_vacuum()
             totals = {r["tool"]: r for r in self.store.query(
                 "SELECT tool,COUNT(*) records,SUM(input+output+cache_read+cache_write+reasoning) tokens,"
@@ -486,12 +597,18 @@ class Scanner:
                 rep.raw_records = int(counts.get(ad.id, {}).get("raw_records") or 0)
                 rep.accepted_records = rep.records
                 rep.skipped_records = int(counts.get(ad.id, {}).get("skipped_records") or 0)
-                if ad.id == "codex" and self.cfg.get("codex_quick"):
-                    rep.quality = "aggregate"
+                if ad.id == "codex":
+                    active = self.store.kv_get("codex_scan_mode") or (
+                        self._codex_mode(codex_files[0]["path"]) if codex_files and info["errors"] else mode)
+                    if active == "quick":
+                        rep.quality = "aggregate"
+                    if info["errors"] and rep.records:
+                        rep.files = old.get("files", rep.files)
+                        rep.size = old.get("size", rep.size)
                 if ad.id == "deepseek-harness" and A._zstandard is None:
                     rep.quality = "aggregate"
                 if rep.records:
-                    rep.status = Status.OK if not info["errors"] and rep.quality == "exact" else Status.PARTIAL
+                    rep.status = Status.OK if not info["errors"] else Status.PARTIAL
                 elif info["errors"]:
                     rep.status = Status.ERROR
                 elif rep.files:
@@ -535,7 +652,7 @@ class Scanner:
             st.say("扫描失败：" + str(exc))
             traceback.print_exc()
         finally:
-            for args in dependent_writes:
+            for args in dependent_writes + codex_writes + [w for _, writes in migrations.values() for w in writes]:
                 result = args[-1]
                 if hasattr(result, "close"):
                     result.close()

@@ -7,6 +7,7 @@ TokenLens · 本地增量索引库
 """
 from __future__ import annotations
 import datetime as dt
+import hashlib
 
 import os
 import json
@@ -40,6 +41,13 @@ CREATE TABLE IF NOT EXISTS records (
     src         TEXT,
     extra       TEXT
 );
+
+CREATE TABLE IF NOT EXISTS usage_archive (
+    tool TEXT NOT NULL, file_key TEXT NOT NULL, day TEXT NOT NULL,
+    tokens INTEGER NOT NULL, requests INTEGER NOT NULL, records INTEGER NOT NULL,
+    actual REAL NOT NULL, estimated REAL NOT NULL, unpriced INTEGER NOT NULL,
+    archived_at INTEGER NOT NULL, PRIMARY KEY(tool,file_key,day)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS files (
     path       TEXT PRIMARY KEY,
@@ -122,7 +130,7 @@ CREATE INDEX IF NOT EXISTS idx_records_day_wide ON records(
   input, output, cache_read, cache_write, reasoning, requests, cost);
 """
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # 全文检索索引（需求 10）。
 #
@@ -565,9 +573,11 @@ class Store:
                 # 退出前更新查询计划统计，让下一次启动的大范围汇总直接
                 # 用上准确的索引选择（PRAGMA optimize 开销毫秒级）。
                 self._conn.execute("PRAGMA optimize")
-                self._conn.close()
-            except Exception:
+            except sqlite3.Error:
+                # A read-only report projection can reject optimization.
                 pass
+            finally:
+                self._conn.close()
 
     # ------------------------------------------------------------------
     # 文件新鲜度
@@ -763,10 +773,15 @@ class Store:
                 # Saved costs only describe an estimate/unknown row. A reparse
                 # may now report an authoritative actual charge or classify the
                 # event as local/free; that new classification must win.
-                if values["cost_kind"] in ("estimated", "unknown"):
+                # A stale dollar value must not survive a unit correction.
+                # Earlier Cline / OpenCode versions also mistook zero for an invoice.
+                obsolete_zero = (values["tool"] in ("cline", "opencode") and
+                                 old["cost_kind"] == "actual" and old["cost"] == 0)
+                if (values["cost_kind"] in ("estimated", "unknown") and not obsolete_zero
+                        and "currency-unconfirmed" not in (old["cost_source"], values["cost_source"])):
                     for name in _COST_COLUMNS:
                         values[name] = old[name]
-            elif values["cost_kind"] in ("estimated", "unknown") and values["cost_source"] != "usage-unavailable":
+            elif values["cost_kind"] in ("estimated", "unknown") and values["cost_source"] not in ("usage-unavailable", "currency-unconfirmed"):
                 model = str(values["model"] or "").strip().lower()
                 version, exists = self._price_lookup(model, values["day"], cache)
                 usage = (values["input"], values["output"] + values["reasoning"], values["cache_read"], values["cache_write"])
@@ -904,6 +919,11 @@ class Store:
                 self._check_cancel(should_cancel)
                 snapshot = False
                 if not append:
+                    # Reappearing logs supersede their archived summary in this
+                    # same transaction. A failed/cancelled parse leaves it intact.
+                    if not old_state:
+                        self._conn.execute("DELETE FROM usage_archive WHERE tool=? AND file_key=?",
+                                           (tool, self._archive_key(path)))
                     snapshot = self._cost_snapshot(path, should_cancel)
                     self._release_native_sources([path], should_cancel)
                 removed_totals = self._read_usage_totals("src=?", (path,)) if not append else (0, 0, 0.0)
@@ -1056,7 +1076,8 @@ class Store:
                 "UPDATE records SET cost = "
                 "(input*? + (output+reasoning)*? + cache_read*? + cache_write*?) / 1000000.0,"
                 "cost_kind=?,cost_source=?,price_version=? "
-                "WHERE tokenlens_model_key(model)=? AND cost_kind IN ('estimated','unknown')",
+                "WHERE tokenlens_model_key(model)=? AND cost_kind IN ('estimated','unknown') "
+                "AND cost_source NOT IN ('currency-unconfirmed','usage-unavailable')",
                 (i, o, cr, cw, kind, source if kind == "estimated" else "unpriced",
                  version if kind == "estimated" else "", str(model or "").strip().lower()))
             # A finite unit rate can overflow when multiplied by indexed
@@ -1098,13 +1119,30 @@ class Store:
             return row["v"] if row else default
 
     def kv_set(self, key: str, value: str):
-        with self._lock:
+        # May be part of a larger atomic source switch.
+        with self._lock, self._transaction():
             self._conn.execute(
                 "INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
                 (key, value))
-            self._commit()
 
-    def drop_missing_files_for_tool(self, alive_paths: set, tool: str):
+    @staticmethod
+    def _archive_key(path):
+        return hashlib.sha256(os.path.normcase(os.path.abspath(path)).encode("utf-8")).hexdigest()
+
+    def _archive_removed(self, paths, tool):
+        # Keep no paths, model prompts, session IDs or credentials. These rows
+        # are deliberately outside records so cannot inflate bills on rotation.
+        now = int(time.time())
+        self._conn.executemany("""
+            INSERT OR REPLACE INTO usage_archive
+            SELECT tool, ?, day, SUM(input+output+cache_read+cache_write+reasoning),
+                   SUM(requests), COUNT(*), SUM(CASE WHEN cost_kind='actual' THEN cost ELSE 0 END),
+                   SUM(CASE WHEN cost_kind='estimated' THEN cost ELSE 0 END),
+                   SUM(CASE WHEN cost_kind='unknown' THEN 1 ELSE 0 END), ?
+            FROM records WHERE src=? AND tool=? GROUP BY day
+        """, ((self._archive_key(p), now, p, tool) for p in paths))
+
+    def drop_missing_files_for_tool(self, alive_paths: set, tool: str, *, archive=False):
         """单个来源重扫时，只清理该来源已经消失的文件。
 
         全量扫描使用 :meth:`drop_missing_files`，而单源扫描不能把其他适配器
@@ -1120,6 +1158,8 @@ class Store:
             if not dead:
                 return 0
             self._release_native_sources(dead)
+            if archive:
+                self._archive_removed(dead, tool)
             cur = self._conn.cursor()
             for i in range(0, len(dead), 800):
                 chunk = dead[i:i + 800]

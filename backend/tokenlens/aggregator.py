@@ -453,6 +453,17 @@ class Aggregator:
             finally:
                 cursor.close()
 
+    def overview_totals(self, rng):
+        """First paint for large histories: one scoped pass, no global rollup."""
+        where, params = self._where(rng)
+        fields = [self._sql_sums(), self._sql_session_count() + " sessions"]
+        for kind in ("actual", "estimated", "free", "unknown"):
+            fields.append(f"COUNT(CASE WHEN cost_kind='{kind}' THEN 1 END) {kind}_records")
+            if kind in ("actual", "estimated"):
+                fields.append(f"COALESCE(SUM(CASE WHEN cost_kind='{kind}' THEN cost ELSE 0 END),0) {kind}_cost")
+        row = self._one("SELECT " + ",".join(fields) + " FROM records " + where, params)
+        return with_usage_metrics(row)
+
     def _sql_summary(self, rng, tool):
         where, params = self._where(rng, tool)
         return self._one("SELECT " + self._sql_sums() + ",COUNT(DISTINCT tool) tools,"
@@ -978,6 +989,36 @@ class Aggregator:
             with_usage_metrics(r)
         return rows
 
+    def _owned_rankings(self, where, params, limit, offset):
+        # Preserve paths on the raw record. Group only the project ranking by
+        # stable owner ID, so two identical display names never collapse.
+        cte = """WITH owners AS MATERIALIZED (
+            SELECT p.id owner_id,p.name owner_name,j.value path FROM managed_projects p,json_each(p.paths) j),
+            grouped AS (SELECT owner_id,COALESCE(owner_name,NULLIF(project,''),'(未标注)') label,
+            COUNT(DISTINCT tool) tools,json_group_array(DISTINCT tool) tool_list,
+            COUNT(DISTINCT CASE WHEN session<>'' THEN hex(tool)||':'||hex(session) END) sessions,
+            """ + self._sql_sums() + """ FROM records r LEFT JOIN owners o
+            ON o.path=COALESCE(NULLIF(r.project,''),'(未标注)') """ + where + """
+            GROUP BY owner_id,2) SELECT *,COUNT(*) OVER() groups_n,SUM(total) OVER() grand
+            FROM grouped ORDER BY total DESC,label,owner_id LIMIT ? OFFSET ?"""
+        def page(start):
+            return self._q(cte, [*params, limit, start])
+        rows = page(offset)
+        if not rows and offset:
+            # Clamp stale pagination after a merge.
+            rows = page(0)
+            offset = ((rows[0]["groups_n"] - 1) // limit) * limit if rows else 0
+            if offset:
+                rows = page(offset)
+        total = rows[0]["groups_n"] if rows else 0
+        for row in rows:
+            row.pop("groups_n")
+            row["share"] = round(row["total"] * 100.0 / (row.pop("grand") or 1), 2)
+            row["project"] = row.pop("label")
+            row["tool_list"] = sorted(t for t in json.loads(row["tool_list"]) if t)
+            with_usage_metrics(row)
+        return {"rows": rows, "total": total, "limit": limit, "offset": offset}
+
     def rankings(self, kind, rng="30d", limit=20, offset=0, order="total"):
         """Page complete grouped rankings without sending all groups to the UI."""
         if kind not in ("models", "projects", "sessions"):
@@ -990,6 +1031,9 @@ class Aggregator:
             self._register_model_key()
             group = "tokenlens_model_key(model)"
         elif kind == "projects":
+            if (self._one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_projects'")
+                    and self._one("SELECT 1 FROM managed_projects LIMIT 1")):
+                return self._owned_rankings(where, params, limit, offset)
             group = "COALESCE(project,'')"
         else:
             where += " AND session<>''"
@@ -1292,7 +1336,7 @@ class Aggregator:
             saved += max(0.0, (r["cr"] or 0) * (pi - pcr)) / 1e6
         if saved > 0:
             out.append({
-                "key": "cache", "glyph": "C",
+                "key": "cache", "glyph": "C", "amount_usd": saved,
                 "title": "缓存读带来的节省", "title_en": "Savings from cache reads",
                 "value": "$%.2f" % saved, "tone": "#22d3ee",
                 "desc": "缓存命中 %s tokens。若全部按常规输入价计费，本周期需多花约 $%.2f"
@@ -1344,7 +1388,8 @@ class Aggregator:
         if m:
             top = m[0]
             out.append({
-                "key": "model", "glyph": "◈",
+                "key": "model", "glyph": "◈", "amount_usd": top.get("cost") or 0,
+                "calls": top.get("requests") or 0, "share": round(top["share"], 1),
                 "title": "主力模型", "title_en": "Primary model",
                 "value": top["model"], "tone": "#7c8cf8",
                 "desc": "占本周期 %.1f%% 的 token（%s tokens / %s 次调用），估算成本 %s"
@@ -1376,7 +1421,8 @@ class Aggregator:
         if sess:
             t = sess[0]
             out.append({
-                "key": "session", "glyph": "◉",
+                "key": "session", "glyph": "◉", "amount_usd": t.get("cost") or 0,
+                "calls": t.get("requests") or 0, "tokens": t["total"],
                 "title": "最贵的一次会话", "title_en": "Most expensive session",
                 "value": fmt_i(t["total"]) + " tokens", "tone": "#fbbf24",
                 "desc": "会话 %s…（%s · %s），%s 次调用、估算成本 %s"

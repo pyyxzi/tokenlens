@@ -13,6 +13,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+from contextlib import ExitStack, closing
+from unittest.mock import patch
 import sqlite3
 import sys
 import tempfile
@@ -154,8 +156,7 @@ class BackupRestoreTests(unittest.TestCase):
         return app
 
     def test_own_export_restores_after_close_creates_sqlite_stat(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-            os.environ["TOKENLENS_HOME"] = work
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work, patch.dict(os.environ, TOKENLENS_HOME=work), ExitStack() as resources:
             app = self._app(work)
             record = UsageRecord(tool="codex", ts=1767225600, model="gpt-5", project="/p",
                                  session="s", input=100, output=50, cost=0.01,
@@ -164,18 +165,18 @@ class BackupRestoreTests(unittest.TestCase):
                                    note="", fingerprint="f1")
             app.store.query("SELECT COUNT(*) FROM records")
             app.store.close()
-            with sqlite3.connect(os.path.join(work, "index.db")) as con:
+            with closing(sqlite3.connect(os.path.join(work, "index.db"))) as con:
                 tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertIn("sqlite_stat1", tables)  # precondition of the bug
-            app.store = Store(os.path.join(work, "index.db"))
+            app.store = resources.enter_context(closing(Store(os.path.join(work, "index.db"))))
+            resources.callback(app.backup.close)
             raw, _name = app.backup.export()
             preview = app.backup.preview(base64.b64encode(raw).decode())
         self.assertTrue(preview.get("token"))
 
     def test_cost_snapshot_does_not_override_new_free_classification(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-            os.environ["TOKENLENS_HOME"] = work
-            store = Store(os.path.join(work, "index.db"))
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work, patch.dict(os.environ, TOKENLENS_HOME=work), ExitStack() as resources:
+            store = resources.enter_context(closing(Store(os.path.join(work, "index.db"))))
             expensive = UsageRecord(tool="codex", ts=1767225600, model="gpt-5", project="/p",
                                     session="cost", input=100, cost=5.0, cost_kind="actual")
             store.replace_file("/e.jsonl", "codex", 1, 1767225600, [expensive], note="", fingerprint="e")
@@ -192,9 +193,8 @@ class ModelNormalizationTests(unittest.TestCase):
         return Store(os.path.join(work, "index.db"))
 
     def test_model_filter_matches_grouping(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-            os.environ["TOKENLENS_HOME"] = work
-            store = self._store(work)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work, patch.dict(os.environ, TOKENLENS_HOME=work), ExitStack() as resources:
+            store = resources.enter_context(closing(self._store(work)))
             cfg = Config(os.path.join(work, "config.json"))
             store.replace_file("/a.jsonl", "codex", 1, 1767225600,
                                [UsageRecord(tool="codex", ts=1767225600, model="m", session="s1", input=10)],
@@ -211,9 +211,8 @@ class ModelNormalizationTests(unittest.TestCase):
         self.assertEqual(unknown["total"], 0)
 
     def test_session_detail_resolves_one_identity_and_merges_unknown_models(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-            os.environ["TOKENLENS_HOME"] = work
-            store = self._store(work)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work, patch.dict(os.environ, TOKENLENS_HOME=work), ExitStack() as resources:
+            store = resources.enter_context(closing(self._store(work)))
             cfg = Config(os.path.join(work, "config.json"))
             store.replace_file("/a.jsonl", "codex", 1, 1767225600,
                                [UsageRecord(tool="codex", ts=1767225600, model="Model-A",
@@ -245,8 +244,7 @@ class ModelNormalizationTests(unittest.TestCase):
 class FtsMarkerTests(unittest.TestCase):
     def test_marker_is_dropped_when_fts_unavailable(self):
         import tokenlens.store as S
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-            os.environ["TOKENLENS_HOME"] = work
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work, patch.dict(os.environ, TOKENLENS_HOME=work):
             db = os.path.join(work, "index.db")
             store = Store(db)
             store.replace_file("/a.jsonl", "codex", 1, 1767225600,
@@ -308,6 +306,7 @@ class ScannerModeTests(unittest.TestCase):
                 "CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, model TEXT, tokens_used INTEGER,"
                 " created_at INTEGER, updated_at INTEGER, title TEXT, source TEXT, cli_version TEXT);"
                 "INSERT INTO threads VALUES ('t1','C:\\\\demo','gpt-5',500,1767225600,1767225600,'x','cli','1.0');")
+        con.close()
         return home
 
     def _scan(self, cfg, store, scanner):
@@ -318,12 +317,12 @@ class ScannerModeTests(unittest.TestCase):
             " FROM records WHERE tool='codex'")
 
     def test_quick_and_full_modes_replace_instead_of_stacking(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work, patch.dict(os.environ), ExitStack() as resources:
             home = self._codex_home(work)
             os.environ["TOKENLENS_HOME"] = work
             os.environ["CODEX_HOME"] = home
             cfg = Config(os.path.join(work, "config.json"))
-            store = Store(os.path.join(work, "index.db"))
+            store = resources.enter_context(closing(Store(os.path.join(work, "index.db"))))
             scanner = Scanner(cfg, store)
             try:
                 self.assertEqual(self._scan(cfg, store, scanner)["tok"], 110)
@@ -335,10 +334,9 @@ class ScannerModeTests(unittest.TestCase):
                 os.environ.pop("CODEX_HOME", None)
 
     def test_unknown_source_is_rejected_synchronously(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-            os.environ["TOKENLENS_HOME"] = work
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work, patch.dict(os.environ, TOKENLENS_HOME=work), ExitStack() as resources:
             cfg = Config(os.path.join(work, "config.json"))
-            store = Store(os.path.join(work, "index.db"))
+            store = resources.enter_context(closing(Store(os.path.join(work, "index.db"))))
             scanner = Scanner(cfg, store)
             with self.assertRaises(ValueError):
                 scanner.start(force=False, source_id="definitely-not-a-source")

@@ -22,7 +22,7 @@
   const text = (zh, english) => en() ? english : zh;
   const formats = [['auto','自动识别','Auto detect'],['csv','CSV 用量表','CSV usage'],['api','OpenAI / Anthropic API','OpenAI / Anthropic API'],
     ['claude-code','Claude Code','Claude Code'],['codex','Codex CLI','Codex CLI'],['gemini-cli','Gemini CLI','Gemini CLI'],
-    ['copilot-cli','GitHub Copilot CLI','GitHub Copilot CLI'],['pi','Pi Coding Agent','Pi Coding Agent']];
+    ['copilot-cli','GitHub Copilot CLI','GitHub Copilot CLI'],['pi','Pi Coding Agent','Pi Coding Agent'],['qwen-code','Qwen Code','Qwen Code'],['openclaw','OpenClaw (JSONL)','OpenClaw (JSONL)']];
   function status(message, error=false) {
     const node = host?.querySelector('.src-import-status');
     if (node) {node.textContent=message; node.classList.toggle('is-error',error);}

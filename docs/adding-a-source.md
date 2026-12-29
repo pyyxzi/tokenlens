@@ -26,7 +26,7 @@ class MyToolAdapter(Adapter):
     glyph = "M"
     homepage = "https://example.com/my-tool"
     detail = "reads ~/.mytool/usage/*.jsonl per-call usage entries"
-    QUALITY = "exact"           # exact | aggregate | estimate | detected
+    QUALITY = "exact"           # exact | aggregate | heuristic | detection
     INCREMENTAL_JSONL = True    # only if replays are safe: see below
 
     def enumerate(self) -> list[str]:
@@ -50,7 +50,7 @@ The frontend icon goes in `frontend/source-icons/` (see its `NOTICE.md` for lice
 ## Required paperwork
 
 1. **SOURCES.md**: document the exact format you read, quirks handled (rewinds, checkpoints, compaction, branch copies…), and upstream references (source-code links over marketing pages). Add it under a section for the tool, following the existing entries.
-2. **PARSER_VERSION**: if you change the semantics of any existing adapter, bump `PARSER_VERSION` in `adapters.py` so unchanged files are re-scanned.
+2. **PARSER_VERSION**: for one adapter, set or increment its string `PARSER_REVISION`. Bump the global `PARSER_VERSION` in `adapters.py` for shared changes only. Both the file fingerprint and incremental cursor use the combined version.
 3. **Tests**: add fixtures under `backend/tests/` using **synthetic** JSONL lines (see `test_adapters.py`'s `ClaudeCodeParserTests` for the pattern). Cover: a normal record, a skipped/empty record, and idempotent replay (`event_id` stability). Real personal logs must never be committed.
 
 ## Updating prices

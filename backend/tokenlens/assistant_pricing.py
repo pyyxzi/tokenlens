@@ -1267,9 +1267,9 @@ class PriceAssistant:
         """
         _check(cancel)
         policy = body.get("source_policy") or body.get("scope") or "auto"
-        if policy not in ("auto", "official", "reference", "provider"):
-            raise ValueError("来源策略须为 auto、reference、official 或 provider")
-        first_scope = "reference" if policy == "auto" else policy
+        if policy not in ("auto", "official", "reference", "provider", "direct"):
+            raise ValueError("来源策略须为 auto、direct、reference、official 或 provider")
+        first_scope = "reference" if policy in ("auto", "direct") else policy
         inspected = self.inspect({"models": body.get("models"), "scope": first_scope, "provider": body.get("provider"),
                                   "source_url": body.get("source_url"), "search_sources": first_scope == "official"},
                                  connection, on_event, cancel)
